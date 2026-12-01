@@ -222,8 +222,8 @@ def _vram() -> dict | None:
 def _memory_report() -> dict:
     from gradient.ai.diffusion import prompt_syntax
     from gradient.ai.lab import embed, explorer, features
-    from gradient.ai.pbr import maps as pbr_maps
     from gradient.ai.llm.loading import loaded_llms
+    from gradient.ai.pbr import maps as pbr_maps
 
     tracked = {r["id"]: r["vram_mb"] for r in resource_manager.snapshot()}
     diffusion = [
