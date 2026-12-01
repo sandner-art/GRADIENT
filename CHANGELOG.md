@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Models
+- **FLUX.3 Image [klein]** (Black Forest Labs, October 2026): catalog entries for the step-distilled model (16 steps, no CFG) and the base model (CFG through the pipeline's guider, negative prompts). FLUX.3 ships as a *modular* diffusers checkpoint (`modular_model_index.json`); GRADIENT loads it behind its usual pipeline call, so the queue, seeds, gallery, live preview, Stop, custom sigmas, LoRAs, XYZ grids and *Tiling* (latent rolling on its packed latents) work. The prompt upsampler is left out, so prompts render as written; the text encoder's processor is loaded as tokenizer and chat template only (the full Qwen3-VL processor needs torchvision); the VAE runs in float32. Image-to-image gives FLUX.3 the input as a reference to edit (`image_as_reference`; strength doesn't apply). Not yet: quantized loading, the Explorer (it says so) and ConceptAttention. Model folders and Hub repos with a `modular_model_index.json` are recognized as diffusers models.
+
+### Textures
+- **PBR networks to download**: the Maps view offers the Texture Map Generator's published networks from [sandner-art/pbr-experiments](https://github.com/sandner-art/pbr-experiments) (Apache-2.0): *pbr_net m* (37 MB, much better roughness and metal on real materials) and *pbr_net v3* (4.7 MB). Downloads are checked by SHA-256; *Auto* prefers m. API: `POST /pbr/models/download`; `GET /pbr/models` lists `available`.
+
 ## 0.10.0 (2026-12-01)
 
 0.9.1 was never released on its own: its changes (the last two sections) ship in 0.10.0.

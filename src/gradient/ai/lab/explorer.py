@@ -228,6 +228,10 @@ def _effective_request(spec: ExploreBase) -> tuple[Text2ImageRequest, str | None
         embeddings=req.embeddings,
         quantization=req.quantization,
     )
+    if getattr(entry.pipeline, "image_is_reference", False):
+        # branches re-noise the estimate and denoise it as image-to-image; FLUX.3 reads an
+        # input image as a reference instead
+        raise ValueError(f"The explorer doesn't support {entry.family or entry.pipeline_class} yet")
     default = (entry.default_scheduler_config or {}).get("_class_name")
     current = req.scheduler_id if req.scheduler_id and req.scheduler_id != "Default" else default
     if current not in SUPPORTED_SCHEDULERS:

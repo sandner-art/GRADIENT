@@ -84,6 +84,24 @@ def tiny_flux2(workspace: Path) -> str:
 
 
 @pytest.fixture(scope="session")
+def tiny_flux3(workspace: Path) -> str:
+    """Tiny random FLUX.3 [klein] modular checkpoint, step-distilled (flow-map transformer)."""
+    from helpers import build_tiny_flux3
+
+    return _installed(workspace, "tiny-flux3", build_tiny_flux3)
+
+
+@pytest.fixture(scope="session")
+def tiny_flux3_base(workspace: Path) -> str:
+    """Tiny random FLUX.3 [klein] base checkpoint (CFG through a guider)."""
+    from functools import partial
+
+    from helpers import build_tiny_flux3
+
+    return _installed(workspace, "tiny-flux3-base", partial(build_tiny_flux3, distilled=False))
+
+
+@pytest.fixture(scope="session")
 def fake_hub():
     from fake_hub import FakeHub
 

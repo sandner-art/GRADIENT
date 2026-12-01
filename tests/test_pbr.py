@@ -192,3 +192,33 @@ def test_api_from_a_gallery_image_follows_its_tiling(client, tiny_sd, tiny_net):
     side = json.loads(maps.set_file(s["set_id"], s["sidecar"]).read_text())
     assert side["source"].endswith(".png")
     assert client.post("/api/v1/pbr/maps", json={"output_id": 999999}).status_code == 404
+
+
+def test_download_a_published_network(client, workspace, tmp_path, monkeypatch):
+    import hashlib
+
+    torch.manual_seed(3)
+    src = tmp_path / "ckpt_last.pt"
+    save_net(UNet(cues="both", width=(8, 8, 8, 8, 8), props=True), src)
+    good = hashlib.sha256(src.read_bytes()).hexdigest()
+    spec = {"label": "test", "size_mb": 0.1, "about": "a test network"}
+    monkeypatch.setattr(
+        maps,
+        "KNOWN_NETS",
+        {
+            "pbr_net_test": {**spec, "url": src.as_uri(), "sha256": good},
+            "pbr_net_bad": {**spec, "url": src.as_uri(), "sha256": "0" * 64},
+        },
+    )
+    listed = client.get("/api/v1/pbr/models").json()
+    assert listed["source"] == "https://github.com/sandner-art/pbr-experiments"
+    assert [a["installed"] for a in listed["available"]] == [False, False]
+    r = client.post("/api/v1/pbr/models/download", json={"name": "pbr_net_bad"})
+    assert r.status_code == 400 and "SHA-256" in r.json()["detail"]
+    assert not list((workspace / "models" / "pbr").glob("pbr_net_bad*"))
+    r = client.post("/api/v1/pbr/models/download", json={"name": "pbr_net_test"})
+    assert r.status_code == 200, r.text
+    listed = client.get("/api/v1/pbr/models").json()
+    assert listed["available"][0]["installed"] and listed["default"] == "pbr_net_test"
+    assert client.post("/api/v1/pbr/models/download", json={"name": "nope"}).status_code == 400
+    (workspace / "models" / "pbr" / "pbr_net_test.pt").unlink()

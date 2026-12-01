@@ -137,7 +137,7 @@ The preview panel's **Tile** view shows any image repeated 3 × 3, or shifted by
 
 The preview panel's **Maps** view makes PBR maps of the image shown: **normal** (OpenGL, green up), **height** (16-bit), **ambient occlusion**, **albedo** (the colour with the light taken out), **curvature** (white = creases, black = ridges) and **glow** (lights in their own colour). With a property network it adds **roughness**, **metallic** and the packed textures engines want: *metallic + smoothness* (Unity Built-in and URP), *mask map* (HDRP) and *ORM* (glTF, Unreal, three.js). For Unreal, flip the green channel of the normal map.
 
-The maps come from the Texture Map Generator's network: put `pbr_net_v3.pt` into `models/pbr` (any `pbr_net` checkpoint works; *Auto* picks the newest). Without one, *Classical* derives normals from the de-lit picture and AO, curvature and albedo from the height. Settings:
+The maps come from the Texture Map Generator's networks, published with its methods in [sandner-art/pbr-experiments](https://github.com/sandner-art/pbr-experiments) (Apache-2.0, trained from scratch on procedural data). The Maps view offers them for download: **pbr_net m** (37 MB, much better roughness and metal on real materials) and **pbr_net v3** (4.7 MB, the Unity package's network); each is checked against its SHA-256. Any other `pbr_net` checkpoint in `models/pbr` works too; *Auto* prefers m, then v3. Without one, *Classical* derives normals from the de-lit picture and AO, curvature and albedo from the height. Settings:
 
 - **Network normals only** off (the default) is the generator's *Hybrid*: the network's shapes plus the picture's fine detail, integrated in one step so normals and height agree. **Detail** sets how much fine detail goes in.
 - **Seamless**: *As rendered* follows the image's *Tiling*, so maps of a seamless render tile too; set it by hand for textures made elsewhere. Exact when both sides are multiples of 16 px.
@@ -164,8 +164,18 @@ Modern models need very different settings. When you select a model that came fr
 | FLUX.1 [dev], FLUX.2 [dev] | 1024×1024 | 28 | 3.5–4 (embedded guidance) |
 | FLUX.1 [schnell], FLUX.2 [klein], Z-Image-Turbo, Krea 2 Turbo | 1024×1024 | 4–9 | 0–1 (distilled) |
 | Qwen-Image | 1328×1328 | 40–50 | 4 |
+| FLUX.3 Image [klein] | 1024×1024 | 16 | — (distilled) |
+| FLUX.3 Image [klein] base | 1024×1024 | 50 | 3.5 |
 
 Distilled models ignore negative prompts and CFG; that is expected.
+
+### FLUX.3 Image [klein]
+
+FLUX.3 Image Klein (Black Forest Labs, October 2026; a 5.6B transformer with a Qwen3-VL text encoder) comes as a *modular* diffusers checkpoint, with a `modular_model_index.json` instead of `model_index.json`. Download it from the catalog (*FLUX.3 Image [klein]*, step-distilled, 16 steps; or *… base* with CFG and negative prompts); both are gated under the FLUX Kommunity License, so accept it on the model page and set `HF_TOKEN` first. A downloaded folder copied into `models/diffusers` by hand works too.
+
+- Prompts render as you wrote them: FLUX.3's prompt upsampler (a separate model that rewrites the prompt into a long caption) is left out, so the same seed gives the same image.
+- *Image-to-Image* gives FLUX.3 the input as a **reference** to edit or recompose ("make it night", "the same cat on a sofa"), not as a start image, so *Strength* has no effect; the image's settings record `image_as_reference`.
+- Live preview, Stop, custom sigmas, LoRAs, *Tiling* (latent rolling) and the XYZ grid work as for other models. Not yet: quantized loading, the Explorer and ConceptAttention; scheduled CFG uses its first value.
 
 ## Research controls
 

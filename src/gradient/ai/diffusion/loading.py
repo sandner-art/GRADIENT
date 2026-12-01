@@ -32,6 +32,7 @@ from gradient.core.families import family_from_class
 from gradient.core.resource_manager import resource_manager
 from gradient.model_manager.inventory import dir_size, find_model_path, get_manifest_meta
 
+from . import flux3
 from . import quantization as quant
 from .loading_embeddings import load_textual_inversions
 from .loading_loras import activate_loras
@@ -175,6 +176,8 @@ def resolve_model_source(model_id: str) -> ModelSource:
                 pipeline_class = json.loads(index.read_text())["_class_name"]
             except (KeyError, json.JSONDecodeError):
                 pass
+        elif (diffusers_dir / flux3.MODULAR_INDEX).is_file():
+            pipeline_class = flux3.pipeline_class_name(flux3.read_index(diffusers_dir))
         variant = meta.get("variant")
         if variant and not _has_variant_files(diffusers_dir, variant):
             variant = None
@@ -216,7 +219,9 @@ def resolve_model_source(model_id: str) -> ModelSource:
         config = DiffusionPipeline.load_config(model_id)
         pipeline_class = config.get("_class_name")
     except Exception as e:
-        logger.warning("Could not read model_index.json for %s: %s", model_id, e)
+        pipeline_class = flux3.pipeline_class_name(flux3.read_index(model_id))  # modular repos
+        if pipeline_class is None:
+            logger.warning("Could not read model_index.json for %s: %s", model_id, e)
     return ModelSource(model_id, model_id, False, False, pipeline_class, None, {}, None)
 
 
@@ -379,7 +384,15 @@ def _load_base(
     problem = quant.fit_problem(spec, family, source.single_file)
     if problem:
         raise ValueError(f"Can't load {model_id} with {spec.key}: {problem}")
-    if source.single_file:
+    if family == "flux3":
+        if spec.name != "none":
+            raise ValueError(
+                f"Can't load {model_id} with {spec.key}: FLUX.3 runs unquantized for now"
+            )
+        if vae_id:
+            raise ValueError("FLUX.3 uses its own VAE; a separate VAE can't be set")
+        pipe = flux3.load(source.load_path, dtype)
+    elif source.single_file:
         cls = getattr(diffusers, source.pipeline_class or "StableDiffusionPipeline")
         load_args.update(_without_safety_checker(cls))
         with _quiet_hub():  # it fetches the model's config files (cached after the first time)
@@ -550,8 +563,10 @@ def get_pipeline(
 ) -> tuple[DiffusionPipeline, LoadedPipeline]:
     """Return a ready-to-call pipeline for `task` ('text2image' or 'image2image')."""
     entry = get_loaded_entry(model_id, vae_id, quantization=quantization)
-    if task == "text2image":
-        pipe = entry.pipeline
+    if task == "text2image" or (
+        task == "image2image" and getattr(entry.pipeline, "image_is_reference", False)
+    ):
+        pipe = entry.pipeline  # FLUX.3 takes the input image as a reference in the same call
     elif task == "image2image":
         pipe = entry.derived.get(task)
         if pipe is None:

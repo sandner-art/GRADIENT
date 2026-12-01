@@ -437,6 +437,115 @@ def build_tiny_flux2_klein(path: Path, seed: int = 0) -> Path:
     return path
 
 
+def build_tiny_flux3(path: Path, seed: int = 0, distilled: bool = True) -> Path:
+    """Tiny random FLUX.3 [klein] modular checkpoint, laid out like a Hub snapshot: a Qwen3-VL text
+    encoder (32 layers, so the default 8 hidden layers exist), the FLUX.2 VAE, and an index whose
+    components point at the Hub repo (GRADIENT loads them from the folder)."""
+    import json
+
+    import torch
+    from diffusers import (
+        AutoencoderKLFlux2,
+        FlowMatchEulerDiscreteScheduler,
+        Flux3AutoBlocks,
+        Flux3DistilledAutoBlocks,
+        Flux3Transformer2DModel,
+    )
+    from transformers import PreTrainedTokenizerFast, Qwen3VLConfig, Qwen3VLForConditionalGeneration
+
+    from gradient.ai.diffusion.flux3 import TextProcessor
+
+    torch.manual_seed(seed)
+    vision = ["<|vision_start|>", "<|vision_end|>", "<|image_pad|>", "<|video_pad|>"]
+    specials = ["<|endoftext|>", "<|im_start|>", "<|im_end|>", "<unk>", *vision]
+    tok, vocab_size = _word_tokenizer(specials, eos=None)
+    tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=tok,
+        pad_token="<|endoftext|>",
+        eos_token="<|im_end|>",
+        unk_token="<unk>",
+        additional_special_tokens=["<|im_start|>", "<|im_end|>", *vision],
+    )
+    ids = {t: tokenizer.convert_tokens_to_ids(t) for t in vision}
+    text_encoder = Qwen3VLForConditionalGeneration(
+        Qwen3VLConfig(
+            text_config={
+                "vocab_size": vocab_size,
+                "hidden_size": 16,
+                "intermediate_size": 32,
+                "num_hidden_layers": 32,
+                "num_attention_heads": 2,
+                "num_key_value_heads": 1,
+                "head_dim": 8,
+                "max_position_embeddings": 4096,
+                "rope_scaling": {"rope_type": "default", "mrope_section": [2, 1, 1]},
+            },
+            vision_config={
+                "depth": 1,
+                "hidden_size": 16,
+                "intermediate_size": 32,
+                "num_heads": 2,
+                "out_hidden_size": 16,
+                "num_position_embeddings": 64,
+                "deepstack_visual_indexes": [],
+            },
+            image_token_id=ids["<|image_pad|>"],
+            video_token_id=ids["<|video_pad|>"],
+            vision_start_token_id=ids["<|vision_start|>"],
+            vision_end_token_id=ids["<|vision_end|>"],
+            tie_word_embeddings=True,
+        )
+    )
+    transformer = Flux3Transformer2DModel(
+        in_channels=16,
+        cond_in_channels=16,
+        num_layers=1,
+        num_single_layers=1,
+        attention_head_dim=8,
+        num_attention_heads=2,
+        joint_attention_dim=8 * 16,  # 8 stacked text-encoder layers of width 16
+        timestep_channels=32,
+        axes_dims_rope=(2, 2, 2, 2),
+        flow_map=distilled,  # the step-distilled checkpoint is a flow-map model
+    )
+    vae = AutoencoderKLFlux2(
+        sample_size=32,
+        down_block_types=("DownEncoderBlock2D", "DownEncoderBlock2D"),
+        up_block_types=("UpDecoderBlock2D", "UpDecoderBlock2D"),
+        block_out_channels=(8, 16),
+        layers_per_block=1,
+        latent_channels=4,
+        norm_num_groups=4,
+    )
+    pipe = (Flux3DistilledAutoBlocks() if distilled else Flux3AutoBlocks()).init_pipeline()
+    processor = TextProcessor(tokenizer, QWEN_CHAT_TEMPLATE)
+    pipe.update_components(
+        transformer=transformer,
+        vae=vae,
+        text_encoder=text_encoder,
+        tokenizer=processor,
+        scheduler=FlowMatchEulerDiscreteScheduler(shift=3.0),
+    )
+    pipe.save_pretrained(str(path))
+    processor.save_pretrained(path / "tokenizer")
+    repo = "black-forest-labs/flux-3-image-klein" + ("" if distilled else "-base")
+    index_file = path / "modular_model_index.json"
+    index = json.loads(index_file.read_text())
+    for entry in index.values():
+        if isinstance(entry, list) and len(entry) == 3 and isinstance(entry[2], dict):
+            entry[2]["pretrained_model_name_or_path"] = repo
+    spec = {
+        "pretrained_model_name_or_path": repo,
+        "revision": None,
+        "subfolder": "tokenizer",
+        "type_hint": ["transformers", "Qwen3VLProcessor"],
+        "variant": None,
+    }
+    index["tokenizer"] = ["transformers", "Qwen3VLProcessor", spec]
+    index_file.write_text(json.dumps(index, indent=2))
+    return path
+
+
 def build_tiny_lora(sd_path: Path, target: Path, seed: int) -> Path:
     """A random LoRA file for the tiny SD UNet (non-zero B, so it visibly changes images)."""
     import torch

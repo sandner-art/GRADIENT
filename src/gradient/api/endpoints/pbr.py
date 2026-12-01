@@ -75,7 +75,24 @@ async def pbr_models():
         "folder": str(maps.pbr_model_dirs()[0]),
         "models": [{k: v for k, v in n.items() if k != "path"} for n in nets],
         "default": maps.default_net(),
+        "available": maps.known_nets(),
+        "source": maps.REPO,
     }
+
+
+class NetDownload(BaseModel):
+    name: str = Field(description="A network from `available` in GET /pbr/models")
+
+
+@router.post("/pbr/models/download", summary="Download a published PBR network")
+async def download_pbr_model(request: NetDownload = Body(...)):
+    """From github.com/sandner-art/pbr-experiments (Apache-2.0), checked by SHA-256."""
+    try:
+        return await asyncio.to_thread(maps.download_net, request.name)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except OSError as e:
+        raise HTTPException(status_code=502, detail=f"Download failed: {e}") from e
 
 
 @router.post("/pbr/maps", response_model=MapsResponse, summary="Make a PBR map set from an image")

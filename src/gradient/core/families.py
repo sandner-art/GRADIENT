@@ -4,6 +4,7 @@
 _FAMILY_RULES: tuple[tuple[str, str], ...] = (
     ("StableDiffusionXL", "sdxl"),
     ("StableDiffusion3", "sd3"),
+    ("Flux3", "flux3"),
     ("Flux2", "flux2"),
     ("Flux", "flux1"),
     ("QwenImage", "qwen-image"),

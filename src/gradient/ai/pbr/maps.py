@@ -8,7 +8,8 @@ imports into Unity as the generator's own does. Sets live in <outputs>/pbr_maps/
 
 Methods:
   hybrid     the network's normals plus the picture's fine detail, one Poisson solve (the
-             generator's default); needs a pbr_net checkpoint in <models>/pbr/
+             generator's default); needs a pbr_net checkpoint in <models>/pbr/ (download one
+             with download_net, from github.com/sandner-art/pbr-experiments)
   network    the network's normals alone
   classical  no network: de-lit multi-scale slopes, AO and curvature from the height
 """
@@ -56,6 +57,27 @@ MAP_KINDS: dict[str, tuple[str, bool]] = {
     "metallic_smoothness": ("Metallic + smoothness (Unity Built-in, URP)", False),
     "mask_map": ("Mask map (Unity HDRP)", False),
     "orm": ("ORM (glTF, Unreal)", False),
+}
+
+# Networks published in github.com/sandner-art/pbr-experiments (Apache-2.0, trained from scratch on
+# procedural data), in the order Auto prefers them.
+REPO = "https://github.com/sandner-art/pbr-experiments"
+KNOWN_NETS: dict[str, dict] = {
+    "pbr_net_m": {
+        "label": "pbr_net m (full, 2026-11)",
+        "url": f"{REPO}/releases/download/model-full-m/ckpt_last.pt",
+        "sha256": "472e4f79ad606d810fa814cfd239034f9a9390a6b289f3e3028eecf960345797",
+        "size_mb": 37.1,
+        "about": "4.9 M parameters; much better roughness and metal on real materials than v3",
+    },
+    "pbr_net_v3": {
+        "label": "pbr_net v3 (2026-10)",
+        "url": "https://raw.githubusercontent.com/sandner-art/pbr-experiments/"
+        "e0c00eb58be80d4e15eb6e56914e03b9b2016bf5/models/pbr_net_v3.pt",
+        "sha256": "8ca3e3a82de60f5ba05bd073460aa21ddf67433d3ff72279451cfbd8365212a2",
+        "size_mb": 4.7,
+        "about": "1.2 M parameters, the Unity package's network; procedural data only",
+    },
 }
 
 _nets: dict[str, UNet] = {}
@@ -131,9 +153,51 @@ def unload_nets(names: list[str] | None = None) -> list[str]:
 
 
 def default_net() -> str | None:
-    """The newest-looking installed network (pbr_net_v3 over v2), or None."""
+    """The best installed network: the published ones in KNOWN_NETS order, else the
+    newest-looking name, or None."""
     names = [n["name"] for n in installed_nets()]
+    for known in KNOWN_NETS:
+        if known in names:
+            return known
     return sorted(names, reverse=True)[0] if names else None
+
+
+def known_nets() -> list[dict]:
+    installed = {n["name"] for n in installed_nets()}
+    return [
+        {"name": k, **{f: v[f] for f in ("label", "size_mb", "about")}, "installed": k in installed}
+        for k, v in KNOWN_NETS.items()
+    ]
+
+
+def download_net(name: str) -> dict:
+    """Download a published network into <models>/pbr/<name>.pt, checked by its SHA-256.
+    Blocking; a few seconds to a minute."""
+    import hashlib
+    import urllib.request
+
+    spec = KNOWN_NETS.get(name)
+    if spec is None:
+        raise ValueError(f"Unknown PBR network '{name}' (known: {', '.join(KNOWN_NETS)})")
+    folder = pbr_model_dirs()[0]
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"{name}.pt"
+    part = target.with_suffix(".pt.part")
+    digest = hashlib.sha256()
+    try:
+        with urllib.request.urlopen(spec["url"], timeout=60) as r, part.open("wb") as f:
+            while chunk := r.read(1 << 20):
+                digest.update(chunk)
+                f.write(chunk)
+        if digest.hexdigest() != spec["sha256"]:
+            raise ValueError(f"{name}: the download doesn't match its SHA-256; not installed")
+        load_net(part)  # a checkpoint GRADIENT can read
+        part.replace(target)
+    finally:
+        part.unlink(missing_ok=True)
+    with _nets_lock:
+        _nets.pop(name, None)
+    return {"name": name, "path": str(target), "size_mb": round(target.stat().st_size / 2**20, 1)}
 
 
 # --------------------------------------------------------------------------- encoding
@@ -316,8 +380,9 @@ def make_maps(
         net_name = default_net() if model in (None, "", "auto") else model
         if net_name is None:
             notes.append(
-                "No PBR network installed: used the classical method. Put pbr_net_v3.pt in "
-                f"{pbr_model_dirs()[0]} for learned normals, albedo, AO and material maps."
+                "No PBR network installed: used the classical method. Download one in the Maps "
+                "view (from github.com/sandner-art/pbr-experiments) for learned normals, AO and "
+                "roughness and metallic maps."
             )
             method = "classical"
         else:

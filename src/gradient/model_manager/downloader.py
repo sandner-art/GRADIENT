@@ -131,7 +131,7 @@ def infer_type_from_repo_files(repo_id: str, filenames: list[str]) -> ModelType 
     names = {f.split("/")[-1] for f in filenames}
     root = {f for f in filenames if "/" not in f}
     lower_repo = repo_id.lower()
-    if "model_index.json" in root:
+    if "model_index.json" in root or "modular_model_index.json" in root:
         return "diffusers"
     if any(k in lower_repo for k in ("dinov2", "dinov3", "siglip")) and "config.json" in root:
         return "vision"

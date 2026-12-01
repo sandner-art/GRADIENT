@@ -47,7 +47,9 @@ def _classify(item: Path, model_type: str) -> str | None:
             return "gguf"
         return "single_file"
     if item.is_dir():
-        if model_type == "diffusers" and (item / "model_index.json").is_file():
+        if model_type == "diffusers" and (
+            (item / "model_index.json").is_file() or (item / "modular_model_index.json").is_file()
+        ):
             return "diffusers"
         if model_type == "lora" and (item / "adapter_config.json").is_file():
             return "peft"
@@ -76,6 +78,12 @@ def _pipeline_info(folder: Path) -> dict[str, str]:
             "_class_name"
         )
     except (OSError, ValueError):
+        cls = None
+    if cls is None and (folder / "modular_model_index.json").is_file():
+        from gradient.ai.diffusion.flux3 import pipeline_class_name, read_index
+
+        cls = pipeline_class_name(read_index(folder))  # FLUX.3's modular checkpoints
+    if cls is None:
         return {}
     if not isinstance(cls, str):
         return {}

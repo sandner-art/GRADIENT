@@ -226,6 +226,10 @@ def generate_images(
         dtype=str(entry.dtype).removeprefix("torch."),
         quantization=entry.quantization,  # the resolved one (the model's default if unset)
     )
+    if task == "image2image" and getattr(pipe, "image_is_reference", False):
+        params["image_as_reference"] = True  # FLUX.3 edits the input as a reference: no strength
+    if getattr(pipe, "distilled", False) and entry.family == "flux3":
+        params["guidance_applied"] = False  # step-distilled: no CFG
 
     params["scheduler_id"] = _set_scheduler(pipe, entry, request.scheduler_id)
     # LoRAs that matched no layer of this model (another model family) are not applied

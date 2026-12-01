@@ -1,7 +1,7 @@
 # src/gradient/ai/pbr/classic.py
 """Classical image -> slopes / height / AO / albedo / glow pieces, and the Hybrid method.
 
-Ported from pbr_experiments/methods.py (same author). Slopes (p, q) are of a pseudo-height in
+Ported from methods.py of github.com/sandner-art/pbr-experiments (same author, Apache-2.0). Slopes (p, q) are of a pseudo-height in
 pixel units, p = dh/dcol, q = dh/drow; slopes_to_normal() builds an OpenGL tangent-space
 normal (green up). Every function takes `wrap=(x, y)`: wrapped axes are treated as periodic, so
 the maps of a seamless texture tile too.

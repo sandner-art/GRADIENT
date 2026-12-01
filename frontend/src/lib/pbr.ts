@@ -7,10 +7,21 @@ import { get, post } from '#lib/apiClient.js';
 export type PbrMethod = 'hybrid' | 'network' | 'classical';
 export type Seamless = 'auto' | 'none' | 'x' | 'y' | 'xy';
 
+export interface PublishedNet {
+	name: string;
+	label: string;
+	size_mb: number;
+	about: string;
+	installed: boolean;
+}
+
 export interface PbrModels {
 	folder: string;
 	models: { name: string; size_mb: number }[];
 	default: string | null;
+	/** networks published in `source` (github.com/sandner-art/pbr-experiments) */
+	available: PublishedNet[];
+	source: string;
 }
 
 export interface MapFile {
@@ -50,6 +61,13 @@ export interface MapsRequest {
 
 export const pbrModels = () => get<PbrModels>('/pbr/models');
 export const makeMaps = (req: MapsRequest) => post<MapSet>('/pbr/maps', req);
+export const downloadNet = (name: string) =>
+	post<{ name: string; size_mb: number }>('/pbr/models/download', { name });
+
+/** Published networks that aren't installed yet, best first. */
+export function missingNets(models: PbrModels | null): PublishedNet[] {
+	return (models?.available ?? []).filter((n) => !n.installed);
+}
 export const mapFileUrl = (setId: string, file: string) =>
 	`/api/v1/pbr/maps/${setId}/files/${encodeURIComponent(file)}`;
 export const mapZipUrl = (setId: string) => `/api/v1/pbr/maps/${setId}/zip`;

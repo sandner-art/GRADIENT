@@ -1,8 +1,9 @@
 # src/gradient/ai/pbr/net.py
 """The multi-head PBR map network (pbr_net) of the Texture Map Generator, for inference.
 
-Ported layer for layer from pbr_experiments/model_torch.py (same author), so its checkpoints
-(`pbr_net_v3.pt`: {"config", "model" | "ema"}) load unchanged:
+Ported layer for layer from model_torch.py of github.com/sandner-art/pbr-experiments (same author,
+Apache-2.0), so its checkpoints ({"config", "model", "ema"?}: `pbr_net_v3.pt`, the full-m
+release's `ckpt_last.pt`) load unchanged:
 
   image (B,3,H,W) sRGB 0..1
     -> preprocess(): sRGB*2-1, normalised log luminance, [de-lit log luminance], [chroma-edge weight]

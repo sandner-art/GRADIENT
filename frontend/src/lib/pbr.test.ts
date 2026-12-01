@@ -40,3 +40,25 @@ describe('labels and urls', () => {
 		expect(mapFileUrl('ab', 'a b.png')).toBe('/api/v1/pbr/maps/ab/files/a%20b.png');
 	});
 });
+
+describe('published networks', () => {
+	it('lists the ones not installed, in order', async () => {
+		const { missingNets } = await import('./pbr.js');
+		const net = (name: string, installed: boolean) => ({
+			name,
+			label: name,
+			size_mb: 1,
+			about: '',
+			installed
+		});
+		const models = {
+			folder: '',
+			models: [],
+			default: null,
+			source: '',
+			available: [net('pbr_net_m', false), net('pbr_net_v3', true)]
+		};
+		expect(missingNets(models).map((n) => n.name)).toEqual(['pbr_net_m']);
+		expect(missingNets(null)).toEqual([]);
+	});
+});

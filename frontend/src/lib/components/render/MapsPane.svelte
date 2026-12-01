@@ -6,10 +6,12 @@
 	import { imageUrl } from '#lib/gallery/api.js';
 	import {
 		lightFromPointer,
+		downloadNet,
 		makeMaps,
 		mapFileUrl,
 		mapOf,
 		mapZipUrl,
+		missingNets,
 		pbrModels,
 		seamlessLabel,
 		shade,
@@ -30,6 +32,7 @@
 	let detail = $state(0.35);
 	let strength = $state(1);
 	let busy = $state(false);
+	let fetching = $state<string | null>(null); // a network being downloaded
 	let sets = $state<Record<number, MapSet>>({});
 	let view = $state('lit'); // 'lit' or a map kind
 	let litBase = $state<'albedo' | 'picture'>('albedo');
@@ -41,8 +44,21 @@
 	$effect(() => {
 		pbrModels()
 			.then((m) => (models = m))
-			.catch(() => (models = { folder: '', models: [], default: null }));
+			.catch(() => (models = { folder: '', models: [], default: null, available: [], source: '' }));
 	});
+
+	async function fetchNet(name: string) {
+		fetching = name;
+		try {
+			await downloadNet(name);
+			models = await pbrModels();
+			notify(`${name} installed`, 'success');
+		} catch (e) {
+			notify(`Download failed: ${apiErrorMessage(e)}`, 'error');
+		} finally {
+			fetching = null;
+		}
+	}
 
 	async function run() {
 		if (id === null) return;
@@ -241,11 +257,25 @@
 				onclick={run}>{busy ? 'Making maps…' : set ? 'Make again' : 'Make maps'}</button
 			>
 		</div>
-		{#if models && !models.models.length && network !== 'classical'}
-			<p class="text-gray-500">
-				No PBR network installed, so maps use the classical method. For learned normals, albedo, AO,
-				roughness and metallic, put <code>pbr_net_v3.pt</code> in <code>{models.folder}</code>.
-			</p>
+		{#if models && network !== 'classical' && missingNets(models).length}
+			<div class="flex flex-wrap items-center gap-2 text-gray-500">
+				<span
+					>{models.models.length
+						? 'More networks:'
+						: 'No PBR network installed, so maps use the classical method. Download one for learned normals, AO, roughness and metallic:'}</span
+				>
+				{#each missingNets(models) as net (net.name)}
+					<button
+						type="button"
+						class="rounded-md border border-gray-300 px-2 py-0.5 text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800"
+						title={net.about}
+						disabled={fetching !== null}
+						onclick={() => fetchNet(net.name)}
+						>{fetching === net.name ? 'Downloading…' : `${net.label}, ${net.size_mb} MB`}</button
+					>
+				{/each}
+				<span class="text-xs">from {models.source.replace('https://', '')} (Apache-2.0)</span>
+			</div>
 		{/if}
 
 		{#if set}
