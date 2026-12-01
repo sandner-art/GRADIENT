@@ -196,3 +196,27 @@ def test_quantized_flux3(client, tiny_flux3, workspace):
     other = quant.fit_problem(quant.parse("gguf:tiny-flux3-Q8_0.gguf"), "flux2")
     assert other and "FLUX.3" in other
     target.unlink()
+
+
+def test_found_by_its_transformer_when_the_index_names_no_blocks(tiny_flux3, workspace, tmp_path):
+    import json
+    import shutil
+
+    from gradient.ai.diffusion import flux3
+
+    src = workspace / "models" / "diffusers" / tiny_flux3
+    assert not (src / "tokenizer").exists() and not (src / "scheduler").exists()
+    copy = tmp_path / "flux-3-image-klein"
+    shutil.copytree(src, copy)
+    index_file = copy / flux3.MODULAR_INDEX
+    index = json.loads(index_file.read_text())
+    index.pop("_blocks_class_name")
+    index["_class_name"] = "ModularPipeline"
+    index_file.write_text(json.dumps(index))
+    index = flux3.read_index(copy)
+    assert flux3.blocks_class(index, copy) == "Flux3DistilledAutoBlocks"  # flow-map transformer
+    assert flux3.pipeline_class_name(index, copy) == "Flux3DistilledModularPipeline"
+    pipe = flux3.load(str(copy), torch.float32)
+    assert pipe.distilled and pipe.tokenizer.chat_template  # from text_encoder/chat_template.json
+    image = pipe(prompt="a red fox", height=64, width=64, num_inference_steps=2).images[0]
+    assert image.size == (64, 64)

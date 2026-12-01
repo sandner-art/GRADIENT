@@ -57,8 +57,27 @@ def read_index(load_path: str | Path) -> dict[str, Any] | None:
         return None
 
 
-def blocks_class(index: dict[str, Any] | None) -> str | None:
-    """The FLUX.3 blocks class of a modular index, or None for anything else."""
+def _flow_map(load_path: str | Path | None) -> bool | None:
+    """Whether the transformer is a flow-map (step-distilled) model, from its config."""
+    if load_path is None:
+        return None
+    path = Path(load_path) / "transformer" / "config.json"
+    try:
+        if not path.is_file():
+            if Path(load_path).exists() or "/" not in str(load_path):
+                return None
+            from huggingface_hub import hf_hub_download
+
+            path = Path(hf_hub_download(str(load_path), "transformer/config.json"))
+        return bool(json.loads(path.read_text(encoding="utf-8")).get("flow_map", False))
+    except Exception:
+        return None
+
+
+def blocks_class(index: dict[str, Any] | None, load_path: str | Path | None = None) -> str | None:
+    """The FLUX.3 blocks class of a modular index, or None for anything else: from the index's
+    blocks or pipeline class, else from its transformer class (distilled if the transformer is
+    a flow-map model)."""
     if not index:
         return None
     name = index.get("_blocks_class_name") or ""
@@ -67,19 +86,27 @@ def blocks_class(index: dict[str, Any] | None) -> str | None:
         return name
     if cls.startswith("Flux3"):  # an index that names only the pipeline class
         return "Flux3DistilledAutoBlocks" if "Distilled" in cls else "Flux3AutoBlocks"
+    entry = index.get("transformer")
+    if isinstance(entry, list) and len(entry) >= 2 and str(entry[1]).startswith("Flux3"):
+        flow = _flow_map(load_path)
+        if flow is None:
+            flow = "base" not in str(load_path or "").lower()
+        return "Flux3DistilledAutoBlocks" if flow else "Flux3AutoBlocks"
     return None
 
 
-def pipeline_class_name(index: dict[str, Any] | None) -> str | None:
+def pipeline_class_name(
+    index: dict[str, Any] | None, load_path: str | Path | None = None
+) -> str | None:
     """A class name for GRADIENT's family rules ("Flux3...Pipeline")."""
-    name = blocks_class(index)
+    name = blocks_class(index, load_path)
     if name is None:
         return None
     return "Flux3DistilledModularPipeline" if "Distilled" in name else "Flux3ModularPipeline"
 
 
-def is_distilled(index: dict[str, Any] | None) -> bool:
-    return "Distilled" in (blocks_class(index) or "")
+def is_distilled(index: dict[str, Any] | None, load_path: str | Path | None = None) -> bool:
+    return "Distilled" in (blocks_class(index, load_path) or "")
 
 
 def _spec(index: dict[str, Any], name: str) -> dict[str, Any]:
@@ -119,26 +146,31 @@ class TextProcessor:
 
     @classmethod
     def from_spec(cls, load_path: str, spec: dict[str, Any]) -> TextProcessor:
+        """From where the index says: BFL's repos keep the processor files in `text_encoder/`
+        (tokenizer.json, chat_template.json), a local folder first, else the Hub."""
         from transformers import AutoTokenizer
 
         repo = spec.get("pretrained_model_name_or_path") or load_path
-        sub = spec.get("subfolder") or "tokenizer"
-        local = Path(load_path) / sub
-        if Path(load_path).is_dir() and local.is_dir():
-            return cls(AutoTokenizer.from_pretrained(str(local)), cls._template(local))
-        tokenizer = AutoTokenizer.from_pretrained(
-            repo, subfolder=sub, revision=spec.get("revision")
-        )
+        sub = spec.get("subfolder")
+        sub = "tokenizer" if sub is None else sub
+        if Path(load_path).is_dir():
+            local = Path(load_path) / sub if sub else Path(load_path)
+            if (local / "tokenizer.json").is_file() or (local / "tokenizer_config.json").is_file():
+                return cls(AutoTokenizer.from_pretrained(str(local)), cls._template(local))
+        extra = {"subfolder": sub} if sub else {}
+        revision = spec.get("revision")
+        tokenizer = AutoTokenizer.from_pretrained(repo, revision=revision, **extra)
         template = None
-        try:
-            from huggingface_hub import hf_hub_download
+        from huggingface_hub import hf_hub_download
 
-            path = hf_hub_download(
-                repo, "chat_template.jinja", subfolder=sub, revision=spec.get("revision")
-            )
-            template = Path(path).read_text(encoding="utf-8")
-        except Exception:
-            pass
+        for name in ("chat_template.jinja", "chat_template.json"):
+            try:
+                path = Path(hf_hub_download(repo, name, revision=revision, **extra))
+            except Exception:
+                continue
+            template = cls._template(path.parent)
+            if template:
+                break
         return cls(tokenizer, template)
 
     def save_pretrained(self, folder, **kwargs) -> None:
@@ -451,7 +483,7 @@ def load(
     from diffusers.modular_pipelines import ComponentsManager
 
     index = index or read_index(load_path)
-    name = blocks_class(index)
+    name = blocks_class(index, load_path)
     if name is None:
         raise ValueError(f"{load_path} is not a FLUX.3 modular checkpoint")
     configs, loaded = _quantized(spec, load_path, dtype)
@@ -477,4 +509,4 @@ def load(
     ]
     if missing:
         raise ValueError(f"FLUX.3 checkpoint {load_path} lacks {', '.join(missing)}")
-    return Flux3Pipeline(modular, is_distilled(index), manager)
+    return Flux3Pipeline(modular, is_distilled(index, load_path), manager)

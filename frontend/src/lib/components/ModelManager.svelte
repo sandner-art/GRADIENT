@@ -59,7 +59,12 @@
 			if (filter !== 'all' && e.type !== filter) return false;
 			if (!search.trim()) return true;
 			const hay = [e.name, e.family, e.repo_id, e.license, ...e.tags].join(' ').toLowerCase();
-			return hay.includes(search.trim().toLowerCase());
+			// every word must appear somewhere: "flux 3" finds "FLUX.3", "flux-3" and "flux3"
+			return search
+				.toLowerCase()
+				.split(/\s+/)
+				.filter(Boolean)
+				.every((word) => hay.includes(word));
 		})
 	);
 	const localGroups = $derived(

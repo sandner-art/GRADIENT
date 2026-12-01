@@ -82,7 +82,7 @@ def _pipeline_info(folder: Path) -> dict[str, str]:
     if cls is None and (folder / "modular_model_index.json").is_file():
         from gradient.ai.diffusion.flux3 import pipeline_class_name, read_index
 
-        cls = pipeline_class_name(read_index(folder))  # FLUX.3's modular checkpoints
+        cls = pipeline_class_name(read_index(folder), folder)  # FLUX.3's modular checkpoints
     if cls is None:
         return {}
     if not isinstance(cls, str):

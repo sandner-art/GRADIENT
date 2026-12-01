@@ -177,7 +177,9 @@ def resolve_model_source(model_id: str) -> ModelSource:
             except (KeyError, json.JSONDecodeError):
                 pass
         elif (diffusers_dir / flux3.MODULAR_INDEX).is_file():
-            pipeline_class = flux3.pipeline_class_name(flux3.read_index(diffusers_dir))
+            pipeline_class = flux3.pipeline_class_name(
+                flux3.read_index(diffusers_dir), diffusers_dir
+            )
         variant = meta.get("variant")
         if variant and not _has_variant_files(diffusers_dir, variant):
             variant = None
@@ -219,7 +221,7 @@ def resolve_model_source(model_id: str) -> ModelSource:
         config = DiffusionPipeline.load_config(model_id)
         pipeline_class = config.get("_class_name")
     except Exception as e:
-        pipeline_class = flux3.pipeline_class_name(flux3.read_index(model_id))  # modular repos
+        pipeline_class = flux3.pipeline_class_name(flux3.read_index(model_id), model_id)
         if pipeline_class is None:
             logger.warning("Could not read model_index.json for %s: %s", model_id, e)
     return ModelSource(model_id, model_id, False, False, pipeline_class, None, {}, None)

@@ -438,8 +438,9 @@ def build_tiny_flux2_klein(path: Path, seed: int = 0) -> Path:
 
 
 def build_tiny_flux3(path: Path, seed: int = 0, distilled: bool = True) -> Path:
-    """Tiny random FLUX.3 [klein] modular checkpoint, laid out like a Hub snapshot: a Qwen3-VL text
-    encoder (32 layers, so the default 8 hidden layers exist), the FLUX.2 VAE, and an index whose
+    """Tiny random FLUX.3 [klein] modular checkpoint, laid out like BFL's Hub repo: a Qwen3-VL text
+    encoder (32 layers, so the default 8 hidden layers exist) with the tokenizer and chat template
+    in text_encoder/, the FLUX.2 VAE, no scheduler folder (it comes from code), and an index whose
     components point at the Hub repo (GRADIENT loads them from the folder)."""
     import json
 
@@ -527,7 +528,11 @@ def build_tiny_flux3(path: Path, seed: int = 0, distilled: bool = True) -> Path:
         scheduler=FlowMatchEulerDiscreteScheduler(shift=3.0),
     )
     pipe.save_pretrained(str(path))
-    processor.save_pretrained(path / "tokenizer")
+    # as in BFL's repos: the processor files sit in text_encoder/, the template as JSON
+    tokenizer.save_pretrained(str(path / "text_encoder"))
+    (path / "text_encoder" / "chat_template.json").write_text(
+        json.dumps({"chat_template": QWEN_CHAT_TEMPLATE})
+    )
     repo = "black-forest-labs/flux-3-image-klein" + ("" if distilled else "-base")
     index_file = path / "modular_model_index.json"
     index = json.loads(index_file.read_text())
@@ -537,7 +542,7 @@ def build_tiny_flux3(path: Path, seed: int = 0, distilled: bool = True) -> Path:
     spec = {
         "pretrained_model_name_or_path": repo,
         "revision": None,
-        "subfolder": "tokenizer",
+        "subfolder": "text_encoder",
         "type_hint": ["transformers", "Qwen3VLProcessor"],
         "variant": None,
     }
