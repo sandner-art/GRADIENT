@@ -127,6 +127,23 @@ def _civitai_token() -> str | None:
     return os.environ.get("CIVITAI_TOKEN") or get_setting("downloads.civitai_token") or None
 
 
+DIFFUSION_GGUF_HINTS = (
+    "flux",
+    "klein",
+    "sdxl",
+    "sd3",
+    "stable-diffusion",
+    "z-image",
+    "z_image",
+    "qwen-image",
+    "qwen_image",
+    "chroma",
+    "hidream",
+    "krea",
+    "sana",
+)
+
+
 def infer_type_from_repo_files(repo_id: str, filenames: list[str]) -> ModelType | None:
     names = {f.split("/")[-1] for f in filenames}
     root = {f for f in filenames if "/" not in f}
@@ -136,6 +153,11 @@ def infer_type_from_repo_files(repo_id: str, filenames: list[str]) -> ModelType 
     if any(k in lower_repo for k in ("dinov2", "dinov3", "siglip")) and "config.json" in root:
         return "vision"
     if any(f.lower().endswith(".gguf") for f in filenames):
+        # GGUFs of image models (denoiser weights) go to the diffusion checkpoints, the rest
+        # are LLMs
+        hay = (repo_id + " " + " ".join(filenames)).lower()
+        if any(k in hay for k in DIFFUSION_GGUF_HINTS):
+            return "checkpoints"
         return "llm"
     if "adapter_config.json" in names or "lora" in lower_repo:
         return "lora"
@@ -330,10 +352,9 @@ class DownloadManager:
             if model_type is None:
                 if files:
                     suffix = Path(files[0]).suffix.lower()
-                    model_type = (
-                        "llm"
-                        if suffix == ".gguf"
-                        else infer_type_from_repo_files(repo_id, filenames)
+                    # a .gguf link: an LLM, or the denoiser of an image model (by its names)
+                    model_type = infer_type_from_repo_files(
+                        repo_id, files if suffix == ".gguf" else filenames
                     )
                 else:
                     model_type = infer_type_from_repo_files(repo_id, filenames)

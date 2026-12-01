@@ -463,6 +463,17 @@ def _quantized(spec, load_path: str, dtype: torch.dtype) -> tuple[dict[str, Any]
     if reason:
         raise ValueError(f"Can't use {spec.key}: {reason}")
     if spec.name == "gguf":
+        arch = quant.gguf_architecture(spec.gguf_file or "")
+        flow = _flow_map(load_path)
+        if arch in ("flux3-base", "flux3-distilled") and flow is not None:
+            gguf_distilled = arch == "flux3-distilled"
+            if gguf_distilled != flow:
+                kind = {True: "step-distilled", False: "base"}
+                raise ValueError(
+                    f"{spec.gguf_file} is a {kind[gguf_distilled]} FLUX.3 GGUF and this model "
+                    f"is the {kind[flow]} one; pick the matching file (step-distilled GGUFs "
+                    "usually have _sd in their name)"
+                )
         parts = {"transformer": ("diffusers", "Flux3Transformer2DModel")}
         loaded["transformer"] = quant.load_gguf_denoiser(spec, load_path, parts, dtype)
     else:
@@ -473,6 +484,13 @@ def _quantized(spec, load_path: str, dtype: torch.dtype) -> tuple[dict[str, Any]
             raise ValueError(f"Can't quantize the text encoder: {quant.unavailable_reason(text)}")
         configs["text_encoder"] = quant._component_config(text, dtype, "transformers")
     return configs, loaded
+
+
+def _has_transformer_weights(load_path: str) -> bool:
+    folder = Path(load_path) / "transformer"
+    if not Path(load_path).is_dir():
+        return True  # a Hub repo: assume complete
+    return any(folder.glob("*.safetensors")) or any(folder.glob("*.bin"))
 
 
 def load(
@@ -504,6 +522,11 @@ def load(
     modular.update_components(
         tokenizer=TextProcessor.from_spec(load_path, _spec(index, "tokenizer"))
     )
+    if getattr(modular, "transformer", None) is None and not _has_transformer_weights(load_path):
+        raise ValueError(
+            "This FLUX.3 download has no transformer weights (it is meant for GGUF files): "
+            "choose a FLUX.3 GGUF under Precision"
+        )
     missing = [
         n for n in ("transformer", "vae", "text_encoder") if getattr(modular, n, None) is None
     ]

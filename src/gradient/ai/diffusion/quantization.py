@@ -83,6 +83,8 @@ GGUF_FITS: dict[str, set[str]] = {
     "chroma": {"chroma"},
     "flux2": {"flux2"},
     "flux3": {"flux3"},
+    "flux3-base": {"flux3"},
+    "flux3-distilled": {"flux3"},
     "qwen_image": {"qwen-image"},
     "hidream": {"hidream"},
 }
@@ -95,6 +97,8 @@ NAMES = {
     "flux1": "FLUX.1",
     "flux2": "FLUX.2",
     "flux3": "FLUX.3",
+    "flux3-base": "FLUX.3 base",
+    "flux3-distilled": "FLUX.3 step-distilled",
     "chroma": "Chroma",
     "qwen_image": "Qwen-Image",
     "qwen-image": "Qwen-Image",
@@ -186,11 +190,26 @@ def gguf_architecture(file: str) -> str | None:
             field = reader.fields.get("general.architecture")
             if field is not None:
                 arch = bytes(field.parts[field.data[0]]).decode("utf-8", "replace").strip()
+            arch = _refine_architecture(arch, [t.name for t in reader.tensors])
             del reader  # release the memory map (Windows keeps the file locked otherwise)
         except Exception as e:
             logger.info("Could not read the GGUF header of %s: %s", path.name, e)
         _arch_cache[key] = arch
     return _arch_cache[key]
+
+
+def _refine_architecture(arch: str | None, names: list[str]) -> str | None:
+    """FLUX.3 GGUFs converted from BFL's weights are tagged plain "flux"; their tensor names
+    tell them apart (the keys diffusers' single-file loader detects FLUX.3 by)."""
+
+    def has(suffix: str) -> bool:
+        return any(n.endswith(suffix) for n in names)
+
+    if has("early_stream_modulations.image.lin.weight"):
+        return "flux3-distilled" if has("ref_time_in.in_layer.weight") else "flux3-base"
+    if arch in (None, "flux") and has("single_stream_modulation.lin.weight"):
+        return "flux2"
+    return arch
 
 
 def fit_problem(

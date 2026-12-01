@@ -85,6 +85,8 @@ Options: `--cpu`, `--legacy-gpu`, `--with-llm` (adds llama-cpp-python, compiled 
 
 On Windows: `powershell -ExecutionPolicy Bypass -File update.ps1` (options `-Main`, `-Check`).
 
+Without `--main` (PowerShell `-Main`) the script switches to the newest release tag, so `git status` then says *HEAD detached at v0.x*: that is expected. To try features that are not released yet (they are listed under *Unreleased* in the changelog), use `--main`; a plain `./update.sh` later goes back to the newest release. If you develop in this checkout, always use `--main`.
+
 The update script fetches the new version with git, then re-runs the installer, so dependencies and the web UI are rebuilt too. Installer options pass through (`./update.sh --legacy-gpu`; PowerShell `-LegacyGpu`). Models, outputs, the experiment database and `config/config.yaml` are not tracked by git, so updates keep them. If you edited files that are tracked, the script lists them and stops, so nothing is overwritten.
 
 ### PyTorch and your GPU

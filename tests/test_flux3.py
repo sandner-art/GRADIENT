@@ -220,3 +220,95 @@ def test_found_by_its_transformer_when_the_index_names_no_blocks(tiny_flux3, wor
     assert pipe.distilled and pipe.tokenizer.chat_template  # from text_encoder/chat_template.json
     image = pipe(prompt="a red fox", height=64, width=64, num_inference_steps=2).images[0]
     assert image.size == (64, 64)
+
+
+def _named_gguf(target, names):
+    """A small GGUF whose tensors carry these names (for architecture detection)."""
+    import pytest
+
+    gguf = pytest.importorskip("gguf")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    w = gguf.GGUFWriter(str(target), arch="flux")  # as community FLUX.3 conversions are tagged
+    for name in names:
+        w.add_tensor(name, np.zeros((2, 32), np.float32))
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+    return target
+
+
+def test_flux3_ggufs_tagged_flux_are_recognized(workspace):
+    from gradient.ai.diffusion import quantization as quant
+
+    folder = workspace / "models" / "checkpoints"
+    mod = "model.diffusion_model.early_stream_modulations.image.lin.weight"
+    ref = "model.diffusion_model.ref_time_in.in_layer.weight"
+    _named_gguf(folder / "f3-base-Q8_0.gguf", [mod])
+    _named_gguf(folder / "f3_sd-Q8_0.gguf", [mod, ref])
+    _named_gguf(folder / "f2-Q8_0.gguf", ["single_stream_modulation.lin.weight"])
+    _named_gguf(folder / "f1-Q8_0.gguf", ["double_blocks.0.img_attn.qkv.weight"])
+    assert quant.gguf_architecture("f3-base-Q8_0.gguf") == "flux3-base"
+    assert quant.gguf_architecture("f3_sd-Q8_0.gguf") == "flux3-distilled"
+    assert quant.gguf_architecture("f2-Q8_0.gguf") == "flux2"
+    assert quant.gguf_architecture("f1-Q8_0.gguf") == "flux"
+    assert quant.fit_problem(quant.parse("gguf:f3_sd-Q8_0.gguf"), "flux3") is None
+    assert "FLUX.3 step-distilled" in quant.fit_problem(
+        quant.parse("gguf:f3_sd-Q8_0.gguf"), "flux1"
+    )
+    assert "FLUX.1" in quant.fit_problem(quant.parse("gguf:f1-Q8_0.gguf"), "flux3")
+    for name in ("f3-base-Q8_0.gguf", "f3_sd-Q8_0.gguf", "f2-Q8_0.gguf", "f1-Q8_0.gguf"):
+        (folder / name).unlink()
+
+
+def test_a_gguf_of_the_other_variant_is_refused(tiny_flux3, workspace):
+    from gradient.ai.diffusion import flux3
+    from gradient.ai.diffusion import quantization as quant
+
+    target = workspace / "models" / "checkpoints" / "f3-base-only-Q8_0.gguf"
+    _named_gguf(target, ["model.diffusion_model.early_stream_modulations.image.lin.weight"])
+    import pytest
+
+    with pytest.raises(ValueError, match="base FLUX.3 GGUF and this model is the step-distilled"):
+        flux3._quantized(
+            quant.parse("gguf:f3-base-only-Q8_0.gguf"),
+            str(workspace / "models" / "diffusers" / tiny_flux3),
+            torch.float32,
+        )
+    target.unlink()
+
+
+def test_gguf_only_download_renders_with_a_gguf(client, tiny_flux3, workspace):
+    import shutil
+
+    pytest = __import__("pytest")
+    pytest.importorskip("gguf")
+    src = workspace / "models" / "diffusers" / tiny_flux3
+    target = workspace / "models" / "checkpoints" / "tiny-flux3-only-Q8_0.gguf"
+    _write_gguf(src, target)
+    lean = workspace / "models" / "diffusers" / "tiny-flux3-gguf"
+    shutil.copytree(src, lean)
+    for f in (lean / "transformer").glob("diffusion_pytorch_model*"):
+        f.unlink()  # as the catalog's GGUF entry downloads: only transformer/config.json
+    assert not list((lean / "transformer").glob("*.safetensors"))
+    r = client.post(
+        "/api/v1/generate/text-to-image",
+        json={**BASE, "model_id": "tiny-flux3-gguf"},
+    )
+    assert r.status_code >= 400 and "no transformer weights" in r.text
+    image, params = _render(
+        client, "tiny-flux3-gguf", quantization="gguf:tiny-flux3-only-Q8_0.gguf"
+    )
+    assert params["family"] == "flux3" and image.shape == (64, 64, 3)
+    shutil.rmtree(lean)
+    target.unlink()
+
+
+def test_image_model_ggufs_download_as_checkpoints():
+    from gradient.model_manager.downloader import infer_type_from_repo_files
+
+    files = ["flux3_image_klein_sd-Q8_0.gguf", "flux3_image_klein-Q4_K_M.gguf"]
+    assert (
+        infer_type_from_repo_files("realrebelai/FLUX-3-Image-Klein_GGUFs", files) == "checkpoints"
+    )
+    assert infer_type_from_repo_files("someone/Qwen3-8B-GGUF", ["qwen3-8b-Q4_K_M.gguf"]) == "llm"
