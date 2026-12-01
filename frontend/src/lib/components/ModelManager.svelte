@@ -130,6 +130,19 @@
 		clearTimeout(timer);
 	});
 
+	// families whose denoiser GRADIENT can load from a GGUF file (quantization.GGUF_FITS)
+	const GGUF_FAMILIES = new Set([
+		'sd15',
+		'sdxl',
+		'sd3',
+		'flux1',
+		'chroma',
+		'flux2',
+		'flux3',
+		'qwen-image',
+		'hidream'
+	]);
+
 	async function startDownload(req: DownloadRequest, label: string, sizeGb?: number | null) {
 		if (sizeGb && sizeGb >= BIG_DOWNLOAD_GB) {
 			const ok = confirm(
@@ -439,6 +452,20 @@
 									>
 										Download{entry.gated && !hasToken ? ' (token needed)' : ''}
 									</button>
+									{#if entry.type === 'diffusers' && entry.family && GGUF_FAMILIES.has(entry.family)}
+										<button
+											class="rounded-md border border-gray-300 px-2 py-1.5 text-sm text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800"
+											onclick={() =>
+												startDownload(
+													{ catalog_id: entry.id, without_denoiser: true },
+													`${entry.name} (for GGUF)`,
+													null
+												)}
+											title="Everything except the UNet/transformer weights, saved as …-for-gguf: put a GGUF of this model's denoiser in the checkpoints folder and pick it under Precision"
+										>
+											For GGUF
+										</button>
+									{/if}
 								{/if}
 							</div>
 						</li>

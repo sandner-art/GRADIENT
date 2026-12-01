@@ -471,40 +471,6 @@ models:
       (50 steps, guidance 3.5); CFG runs through the pipeline's guider, so a negative prompt works. Meant for
       fine-tuning and LoRA training.
 
-  - id: flux3-klein-gguf
-    name: "FLUX.3 Image [klein], for GGUF files"
-    type: diffusers
-    family: flux3
-    source: huggingface
-    repo_id: black-forest-labs/flux-3-image-klein
-    revision: main
-    files: null
-    allow_patterns:
-      - "modular_model_index.json"
-      - "text_encoder/*"
-      - "vae/*"
-      - "transformer/config.json"
-    ignore_patterns: null
-    variant: null
-    torch_dtype: bfloat16
-    gated: true
-    license: flux-kommunity-license-v1.0
-    size_gb: 9.2
-    min_vram_gb: 8
-    pipeline: Flux3DistilledModularPipeline
-    base_model_family: null
-    defaults: {width: 1024, height: 1024, steps: 16, guidance_scale: 1.0}
-    tags: [text-to-image, image-editing, distilled, gguf, low-vram, "2026"]
-    description: "FLUX.3 Image Klein without its 11 GB transformer: the text encoder, VAE and configs, for a step-distilled FLUX.3 GGUF transformer chosen under Precision."
-    homepage: https://bfl.ai/models/flux-3-image-klein
-    verified: false
-    notes: >-
-      Same repo as flux3-klein, but only the text encoder (8.9 GB), the VAE and the transformer's config.json. Put a
-      step-distilled FLUX.3 GGUF (community files have _sd in the name, e.g. flux3_image_klein_sd-Q8_0.gguf, 6 GB) in
-      the diffusion checkpoints folder and pick it under Precision; with "Text encoders too" the text encoder gets
-      torchao int8. Without a GGUF this model can't render (it says so). FLUX Kommunity License v1.0 applies to the
-      GGUFs too.
-
   - id: qwen-image-2512
     name: "Qwen-Image-2512"
     type: diffusers

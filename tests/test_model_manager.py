@@ -43,6 +43,14 @@ def test_catalog_is_valid_and_unique():
         ),
         ("https://hf.co/a/b/resolve/v1/sub/dir/x.gguf", ("a/b", "v1", "sub/dir/x.gguf")),
         ("https://huggingface.co/a/b/tree/dev", ("a/b", "dev", None)),
+        (  # the file-info link of a repo page names the file
+            "https://huggingface.co/realrebelai/FLUX-3-Image-Klein_GGUFs?show_file_info=DISTILLED%2Fflux3_image_klein_sd-Q5_K_M.gguf",
+            (
+                "realrebelai/FLUX-3-Image-Klein_GGUFs",
+                None,
+                "DISTILLED/flux3_image_klein_sd-Q5_K_M.gguf",
+            ),
+        ),
     ],
 )
 def test_parse_hf_reference(ref, expected):
@@ -224,3 +232,16 @@ async def test_url_download_rejects_non_weight_files(fake_hub, manager):
     job = DownloadJob(id="evil", name="evil", source=plan.url, model_type="lora")
     await manager._run(job, plan)
     assert job.status == "failed" and job.error_code == "invalid"
+
+
+async def test_download_without_the_denoiser(manager):
+    plan = await manager.resolve(DownloadRequest(catalog_id="flux3-klein", without_denoiser=True))
+    assert plan.kind == "hf_snapshot" and plan.name.endswith("-for-gguf")
+    assert "transformer/*.safetensors" in plan.ignore_patterns
+    assert "unet/*.safetensors" in plan.ignore_patterns
+    assert plan.meta["denoiser_weights"] is False
+    full = await manager.resolve(DownloadRequest(catalog_id="flux3-klein"))
+    assert not full.name.endswith("-for-gguf") and "denoiser_weights" not in full.meta
+    lora = next(e for e in load_catalog() if e.type == "lora")
+    with pytest.raises(ValueError, match="Only a diffusers model"):
+        await manager.resolve(DownloadRequest(catalog_id=lora.id, without_denoiser=True))

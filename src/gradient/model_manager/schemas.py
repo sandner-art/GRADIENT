@@ -100,6 +100,11 @@ class DownloadRequest(BaseModel):
     target_name: str | None = Field(
         default=None, description="Folder/file name to store under (optional)"
     )
+    without_denoiser: bool = Field(
+        default=False,
+        description="Diffusers models: skip the UNet/transformer weights (keep their configs), "
+        "for use with a GGUF denoiser file under Precision. Stored as '<name>-for-gguf'.",
+    )
     token: str | None = Field(
         default=None, description="Access token for this download only (not stored)"
     )

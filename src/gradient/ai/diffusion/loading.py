@@ -386,6 +386,11 @@ def _load_base(
     problem = quant.fit_problem(spec, family, source.single_file)
     if problem:
         raise ValueError(f"Can't load {model_id} with {spec.key}: {problem}")
+    if source.manifest.get("denoiser_weights") is False and spec.name != "gguf":
+        raise ValueError(
+            f"{model_id} was downloaded without its denoiser weights, for GGUF files: choose a "
+            "GGUF under Precision"
+        )
     if family == "flux3":
         if vae_id:
             raise ValueError("FLUX.3 uses its own VAE; a separate VAE can't be set")

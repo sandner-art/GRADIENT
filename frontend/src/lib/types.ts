@@ -205,6 +205,8 @@ export interface DownloadRequest {
 	files?: string[] | null;
 	target_name?: string | null;
 	token?: string | null;
+	/** diffusers models: skip the UNet/transformer weights, for a GGUF under Precision */
+	without_denoiser?: boolean;
 }
 
 export interface DownloadJob {

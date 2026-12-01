@@ -264,3 +264,35 @@ def test_single_file_needs_torchao():
         assert "model folder" in reason and quant.short_reason(reason) == "needs a model folder"
     if quant.unavailable_reason(quant.QuantSpec("torchao-int8")) is None:
         assert quant.fit_problem(quant.QuantSpec("torchao-int8"), "sd15", single_file=True) is None
+
+
+def test_a_download_without_denoiser_needs_a_gguf(client, tiny_sd, workspace):
+    import shutil
+
+    from gradient.model_manager import manifest
+    from gradient.model_manager.inventory import manifest_key
+
+    pytest.importorskip("gguf")
+    src = workspace / "models" / "diffusers" / tiny_sd
+    write_gguf_unet(src, workspace / "models" / "checkpoints" / "tiny-unet-Q8_0.gguf")
+    lean = workspace / "models" / "diffusers" / "tiny-sd-for-gguf"
+    shutil.copytree(src, lean)
+    for f in (lean / "unet").glob("diffusion_pytorch_model*"):
+        f.unlink()
+    manifest.set_entry(manifest_key("diffusers", lean.name), {"denoiser_weights": False})
+    r = client.post(
+        "/api/v1/generate/text-to-image",
+        json={
+            "model_id": lean.name,
+            "prompt": "a cat",
+            "width": 64,
+            "height": 64,
+            "num_inference_steps": 2,
+            "seed": 1,
+        },
+    )
+    assert r.status_code == 400 and "choose a GGUF under Precision" in r.text
+    r = render(client, lean.name, quantization="gguf:tiny-unet-Q8_0.gguf")
+    assert r.status_code == 200, r.text
+    assert r.json()["images"][0]["parameters"]["quantization"] == "gguf:tiny-unet-Q8_0.gguf"
+    shutil.rmtree(lean)

@@ -25,7 +25,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
 
@@ -83,11 +83,31 @@ def sanitize_name(name: str) -> str:
     return cleaned[:150] or "model"
 
 
+# The denoiser's weights in a diffusers folder; its config.json stays (a GGUF needs it)
+DENOISER_WEIGHTS = [
+    f"{folder}/*{suffix}"
+    for folder in ("unet", "transformer", "transformer_2")
+    for suffix in (".safetensors", ".bin", ".pth")
+]
+
+
+def without_denoiser(plan: DownloadPlan) -> DownloadPlan:
+    """A diffusers snapshot without its denoiser's weights, stored as <name>-for-gguf."""
+    if plan.kind != "hf_snapshot" or plan.model_type != "diffusers":
+        raise ValueError("Only a diffusers model can be downloaded without its denoiser")
+    plan.ignore_patterns = [*(plan.ignore_patterns or []), *DENOISER_WEIGHTS]
+    plan.meta["denoiser_weights"] = False
+    plan.display = f"{plan.display} (for GGUF)"
+    return plan
+
+
 def parse_hf_reference(ref: str) -> tuple[str, str | None, str | None]:
-    """'owner/repo' or a huggingface.co URL -> (repo_id, revision, file_path)."""
+    """'owner/repo' or a huggingface.co URL -> (repo_id, revision, file_path). A repo page
+    with ?show_file_info=<path> (the file-info link) names that file."""
     ref = ref.strip()
     if ref.startswith(("http://", "https://")):
         parsed = urlparse(ref)
+        shown = parse_qs(parsed.query).get("show_file_info")
         if parsed.hostname not in _HF_HOSTS:
             raise ValueError(f"Not a Hugging Face URL: {ref}")
         parts = [unquote(p) for p in parsed.path.strip("/").split("/") if p]
@@ -101,8 +121,8 @@ def parse_hf_reference(ref: str) -> tuple[str, str | None, str | None]:
         if len(parts) >= 5 and parts[2] in ("blob", "resolve"):
             return repo_id, parts[3], "/".join(parts[4:])
         if len(parts) >= 4 and parts[2] == "tree":
-            return repo_id, parts[3], None
-        return repo_id, None, None
+            return repo_id, parts[3], shown[0] if shown else None
+        return repo_id, None, shown[0] if shown else None
     if not _REPO_ID_RE.match(ref):
         raise ValueError(f"Invalid Hugging Face repo id: {ref!r} (expected 'owner/name')")
     return ref, None, None
@@ -267,6 +287,10 @@ class DownloadManager:
 
     # ---- planning -----------------------------------------------------------
     async def resolve(self, req: DownloadRequest) -> DownloadPlan:
+        plan = await self._resolve(req)
+        return without_denoiser(plan) if req.without_denoiser else plan
+
+    async def _resolve(self, req: DownloadRequest) -> DownloadPlan:
         if req.catalog_id:
             entry = get_catalog_entry(req.catalog_id)
             if entry is None:
@@ -327,7 +351,10 @@ class DownloadManager:
             kind="hf_snapshot",
             model_type=entry.type,
             name=self._unique_dir_name(
-                entry.type, req.target_name or entry.repo_id.split("/")[-1], entry.repo_id
+                entry.type,
+                req.target_name
+                or entry.repo_id.split("/")[-1] + ("-for-gguf" if req.without_denoiser else ""),
+                entry.repo_id,
             ),
             display=entry.name,
             repo_id=entry.repo_id,
@@ -402,7 +429,10 @@ class DownloadManager:
             kind="hf_snapshot",
             model_type=model_type,
             name=self._unique_dir_name(
-                model_type, req.target_name or repo_id.split("/")[-1], repo_id
+                model_type,
+                req.target_name
+                or repo_id.split("/")[-1] + ("-for-gguf" if req.without_denoiser else ""),
+                repo_id,
             ),
             display=display,
             repo_id=repo_id,
