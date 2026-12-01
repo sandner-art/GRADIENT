@@ -220,7 +220,7 @@ Notes:
 - Guidance lanes can't switch CFG on or off mid-run, because the batch layout is fixed at the first step. Values stay above 1 if the run started with CFG, and at or below 1 if it didn't.
 - Prompt lanes need embeddings of equal length. That is always true for CLIP/T5-padded families (SD 1.5, SDXL, SD 3.5, FLUX.1); for models with variable-length text encoders, keep the prompts a similar length. A blend that is active on the very first step takes effect from step 2 (the image metadata notes this).
 - Prompt injection puts a prompt into chosen blocks only. In SDXL, InstantStyle found that `up_blocks.0.attentions.1` carries style (colour, material, atmosphere) and `down_blocks.2.attentions.1` the layout: `sdxl-style` injects a style without moving the composition or adding the style's objects. Only the conditional half of CFG changes; the negative prompt stays. The *Style into SDXL style blocks* preset and the styles' *Style blocks only* position use it.
-- The image metadata records which lane types were applied (`modulation_applied`) and how many layers each pattern matched (`modulation_layers`, `prompt_injection_layers`).
+- The image metadata records which lane types were applied (`modulation_applied`) and how many layers each pattern matched (`modulation_layers`, `prompt_injection_layers`), and for prompt injection in how many steps it ran (`prompt_injection_steps`).
 
 ### Gated feature models (DINOv3)
 

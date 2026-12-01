@@ -287,6 +287,7 @@ class ModulationController(Probe):
                 "on": self._active(lane, 0),
                 "layers": len(modules),
             }
+            state["steps"] = int(state["on"])  # steps it was active in
             self.injections.append(state)
             for _, module in modules:
                 self.hooks.append(
@@ -378,6 +379,7 @@ class ModulationController(Probe):
             self._update_scales(nxt)
         for state in self.injections:
             state["on"] = self._active(state["lane"], nxt)
+            state["steps"] += int(state["on"])
         if self.lora_names:
             self._update_loras(nxt)
         if self.dynamic_cfg:
@@ -410,6 +412,8 @@ class ModulationController(Probe):
             out["prompt_injection_layers"] = {
                 s["lane"].targets: s["layers"] for s in self.injections
             }
+            # a lane whose step range is empty for this step count never switches on
+            out["prompt_injection_steps"] = {s["lane"].targets: s["steps"] for s in self.injections}
         if self.notes:
             out["modulation_notes"] = self.notes
         return out

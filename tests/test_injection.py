@@ -24,12 +24,14 @@ def test_injection_changes_only_while_active(tiny_sdxl):
     plain, _ = _render(tiny_sdxl, "a red dog")
     injected, params = _render(tiny_sdxl, "a red dog", [lane()])
     assert params["prompt_injection_layers"] == {"sdxl-style": 1}
+    assert params["prompt_injection_steps"] == {"sdxl-style": 4}
     assert params["modulation_applied"]["prompt_injection"] is True
     assert not np.array_equal(plain, injected)
-    # off for every step that runs: the image is untouched
-    late, _ = _render(tiny_sdxl, "a red dog", [lane(start=0.9, end=1.0)], num_inference_steps=2)
-    plain2, _ = _render(tiny_sdxl, "a red dog", num_inference_steps=2)
-    assert np.array_equal(late, plain2)
+    # a lane runs on steps floor(start·N) to ceil(end·N) - 1: 0.9-1.0 of 2 steps is the last one
+    _, late = _render(tiny_sdxl, "a red dog", [lane(start=0.9, end=1.0)], num_inference_steps=2)
+    assert late["prompt_injection_steps"] == {"sdxl-style": 1}
+    _, half = _render(tiny_sdxl, "a red dog", [lane(start=0.5, end=1.0)], num_inference_steps=4)
+    assert half["prompt_injection_steps"] == {"sdxl-style": 2}
     # blending with weight 0 keeps the main prompt
     zero, _ = _render(tiny_sdxl, "a red dog", [lane(mode="blend", value=0.0)])
     assert np.abs(zero - plain).max() <= 1

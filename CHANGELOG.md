@@ -15,6 +15,7 @@
 - Fixed: the Explorer's word suggestions could reuse the vocabulary of an unloaded model when a new text encoder got the same memory address.
 
 ### Lab
+- Images with a `prompt_injection` lane record `prompt_injection_steps`, the number of steps it ran (a lane runs on steps floor(start·N) to ceil(end·N) − 1, so 0.9–1.0 of a 2-step render still runs on the last step).
 - **Style check**: styles × positions (template, before, after, own chunk) × starts × seeds, rendered next to the unstyled image with the same seeds. Each variant gets a *strength* (DINO distance; 1 = as much change as a new seed), *content kept* (CLIP/SigLIP similarity with the unstyled prompt, relative to the unstyled images), *consistency* across seeds, the styled prompt's tokens and notes (missing styles or LoRA tags, a cut prompt). A scatter of strength against content kept, a sortable table, the images per variant, and a gallery run with every image, a contact sheet and the report. `POST /lab/style-check`.
 - The automatic feature model (Lab tools, `/lab/embed`) now also uses a DINO model you copied into the vision folder when DINOv3 and DINOv2 small aren't installed.
 
