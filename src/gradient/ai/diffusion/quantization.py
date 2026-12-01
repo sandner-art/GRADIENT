@@ -82,6 +82,7 @@ GGUF_FITS: dict[str, set[str]] = {
     "flux": {"flux1", "chroma"},  # some Chroma GGUFs are tagged flux
     "chroma": {"chroma"},
     "flux2": {"flux2"},
+    "flux3": {"flux3"},
     "qwen_image": {"qwen-image"},
     "hidream": {"hidream"},
 }
@@ -93,6 +94,7 @@ NAMES = {
     "flux": "FLUX.1",
     "flux1": "FLUX.1",
     "flux2": "FLUX.2",
+    "flux3": "FLUX.3",
     "chroma": "Chroma",
     "qwen_image": "Qwen-Image",
     "qwen-image": "Qwen-Image",

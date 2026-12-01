@@ -436,6 +436,7 @@ models:
       takes 16 steps and no CFG (guidance is ignored); an input image is a reference to edit, not a start image.
       Sizes are estimates (5.6B transformer in bf16 plus a Qwen3-VL-4B-class text encoder); the file list was not
       checked against the repo. FLUX Kommunity License v1.0: accept it on the model page and set HF_TOKEN.
+      Below 24 GB pick a Precision: 8-bit (+text) for 16 GB cards, 4-bit NF4 (+text) for 8-12 GB.
 
   - id: flux3-klein-base
     name: "FLUX.3 Image [klein] base"

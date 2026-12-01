@@ -144,3 +144,55 @@ def test_explorer_says_it_does_not_support_flux3(tiny_flux3):
     spec = ExploreBase(base_request=Text2ImageRequest(model_id=tiny_flux3, **BASE))
     with pytest.raises(ValueError, match="doesn't support flux3"):
         _effective_request(spec)
+
+
+def _write_gguf(model_dir, target):
+    """The tiny FLUX.3 transformer as a GGUF file (Q8_0 where the shapes allow)."""
+    import pytest
+
+    gguf = pytest.importorskip("gguf")
+    from diffusers import Flux3Transformer2DModel
+
+    transformer = Flux3Transformer2DModel.from_pretrained(model_dir, subfolder="transformer")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    w = gguf.GGUFWriter(str(target), arch="flux3")
+    for k, v in transformer.state_dict().items():
+        a = v.float().numpy()
+        if a.ndim >= 2 and a.shape[-1] % 32 == 0:
+            q = gguf.GGMLQuantizationType.Q8_0
+            w.add_tensor(k, gguf.quants.quantize(a, q), raw_dtype=q)
+        else:
+            w.add_tensor(k, a.astype(np.float32))
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+    return target
+
+
+def test_quantized_flux3(client, tiny_flux3, workspace):
+    import pytest
+
+    pytest.importorskip("torchao")
+    from gradient.ai.diffusion import quantization as quant
+    from gradient.ai.diffusion.loading import get_pipeline
+
+    full, _ = _render(client, tiny_flux3)
+    pipe, _ = get_pipeline(tiny_flux3)
+    sizes = {"none": (quant.weight_bytes(pipe.transformer), quant.weight_bytes(pipe.text_encoder))}
+    target = workspace / "models" / "checkpoints" / "tiny-flux3-Q8_0.gguf"
+    _write_gguf(workspace / "models" / "diffusers" / tiny_flux3, target)
+    for key in ("torchao-int8", "torchao-int8+text", "gguf:tiny-flux3-Q8_0.gguf"):
+        image, params = _render(client, tiny_flux3, quantization=key)
+        assert params["quantization"] == key and params["family"] == "flux3"
+        assert image.shape == full.shape and np.abs(image - full).mean() < 20
+        pipe, _ = get_pipeline(tiny_flux3, quantization=key)
+        sizes[key] = (quant.weight_bytes(pipe.transformer), quant.weight_bytes(pipe.text_encoder))
+    t_full, te_full = sizes["none"]
+    assert sizes["torchao-int8"][0] < t_full and sizes["torchao-int8"][1] == te_full
+    assert sizes["torchao-int8+text"][1] < te_full  # +text quantizes the Qwen3-VL encoder
+    assert sizes["gguf:tiny-flux3-Q8_0.gguf"][0] < t_full
+    # a GGUF made for another family is refused before loading
+    other = quant.fit_problem(quant.parse("gguf:tiny-flux3-Q8_0.gguf"), "flux2")
+    assert other and "FLUX.3" in other
+    target.unlink()

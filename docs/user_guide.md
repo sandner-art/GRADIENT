@@ -175,7 +175,8 @@ FLUX.3 Image Klein (Black Forest Labs, October 2026; a 5.6B transformer with a Q
 
 - Prompts render as you wrote them: FLUX.3's prompt upsampler (a separate model that rewrites the prompt into a long caption) is left out, so the same seed gives the same image.
 - *Image-to-Image* gives FLUX.3 the input as a **reference** to edit or recompose ("make it night", "the same cat on a sofa"), not as a start image, so *Strength* has no effect; the image's settings record `image_as_reference`.
-- Live preview, Stop, custom sigmas, LoRAs, *Tiling* (latent rolling) and the XYZ grid work as for other models. Not yet: quantized loading, the Explorer and ConceptAttention; scheduled CFG uses its first value.
+- Live preview, Stop, custom sigmas, LoRAs, *Tiling* (latent rolling), the XYZ grid and **Precision** work as for other models. Not yet: the Explorer and ConceptAttention; scheduled CFG uses its first value.
+- **Smaller GPUs: pick a Precision** (next to the model). In full precision the transformer is about 11 GB and the text encoder about 8 GB (estimates), so everything fits on the GPU only from about 24 GB; on 12–16 GB GRADIENT offloads, which is slower. A precision applies to the transformer; *Text encoders too* (`+text`) quantizes the Qwen3-VL text encoder as well. 8-bit with text encoders (`bnb-8bit+text`, `torchao-int8+text`, `torchao-fp8+text`) roughly halves the model, so it fits on the GPU of a 16 GB card; 4-bit NF4 (`bnb-4bit+text`, CUDA) brings it to about 6 GB, for 8–12 GB cards. A FLUX.3 GGUF transformer file in `models/checkpoints` works too (`gguf:<file>`; with *Text encoders too* the text encoder gets torchao int8). `performance.default_quantization` sets a precision for every render that doesn't choose one.
 
 ## Research controls
 

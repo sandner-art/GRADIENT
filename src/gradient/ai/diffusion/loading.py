@@ -385,13 +385,9 @@ def _load_base(
     if problem:
         raise ValueError(f"Can't load {model_id} with {spec.key}: {problem}")
     if family == "flux3":
-        if spec.name != "none":
-            raise ValueError(
-                f"Can't load {model_id} with {spec.key}: FLUX.3 runs unquantized for now"
-            )
         if vae_id:
             raise ValueError("FLUX.3 uses its own VAE; a separate VAE can't be set")
-        pipe = flux3.load(source.load_path, dtype)
+        pipe = flux3.load(source.load_path, dtype, spec=spec)
     elif source.single_file:
         cls = getattr(diffusers, source.pipeline_class or "StableDiffusionPipeline")
         load_args.update(_without_safety_checker(cls))

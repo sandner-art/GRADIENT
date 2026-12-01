@@ -417,23 +417,58 @@ class Flux3Pipeline:
 
 
 # --------------------------------------------------------------------------- loading
-def load(load_path: str, dtype: torch.dtype, index: dict[str, Any] | None = None) -> Flux3Pipeline:
-    """Load a FLUX.3 modular checkpoint (folder or Hub repo) as a Flux3Pipeline."""
+def _quantized(spec, load_path: str, dtype: torch.dtype) -> tuple[dict[str, Any], dict[str, Any]]:
+    """({component: quantization config}, {component: model loaded here}) for a precision spec:
+    the transformer always, the Qwen3-VL text encoder with `+text`. A GGUF file replaces the
+    transformer; its text encoder then uses torchao int8."""
+    from . import quantization as quant
+
+    configs: dict[str, Any] = {}
+    loaded: dict[str, Any] = {}
+    if spec is None or spec.name == "none":
+        return configs, loaded
+    reason = quant.unavailable_reason(spec)
+    if reason:
+        raise ValueError(f"Can't use {spec.key}: {reason}")
+    if spec.name == "gguf":
+        parts = {"transformer": ("diffusers", "Flux3Transformer2DModel")}
+        loaded["transformer"] = quant.load_gguf_denoiser(spec, load_path, parts, dtype)
+    else:
+        configs["transformer"] = quant._component_config(spec, dtype, "diffusers")
+    if spec.text:
+        text = spec if spec.name != "gguf" else quant.QuantSpec("torchao-int8")
+        if quant.unavailable_reason(text):
+            raise ValueError(f"Can't quantize the text encoder: {quant.unavailable_reason(text)}")
+        configs["text_encoder"] = quant._component_config(text, dtype, "transformers")
+    return configs, loaded
+
+
+def load(
+    load_path: str, dtype: torch.dtype, index: dict[str, Any] | None = None, spec=None
+) -> Flux3Pipeline:
+    """Load a FLUX.3 modular checkpoint (folder or Hub repo) as a Flux3Pipeline, optionally
+    quantized (`spec`, a quantization.QuantSpec: bitsandbytes, torchao or a GGUF transformer)."""
     from diffusers.modular_pipelines import ComponentsManager
 
     index = index or read_index(load_path)
     name = blocks_class(index)
     if name is None:
         raise ValueError(f"{load_path} is not a FLUX.3 modular checkpoint")
+    configs, loaded = _quantized(spec, load_path, dtype)
     blocks = make_blocks(name)
     manager = ComponentsManager()
     modular = blocks.init_pipeline(load_path, components_manager=manager)
     names = [n for n in modular.pretrained_component_names if n not in SKIPPED_COMPONENTS]
-    rest = [n for n in names if n != "vae"]
+    if loaded:
+        modular.update_components(**loaded)
+    for n in names:
+        if n in configs:
+            modular.load_components(names=[n], dtype=dtype, quantization_config=configs[n])
+    rest = [n for n in names if n != "vae" and n not in configs and n not in loaded]
     if rest:
-        modular.load_components(names=rest, torch_dtype=dtype)
+        modular.load_components(names=rest, dtype=dtype)
     if "vae" in names:
-        modular.load_components(names=["vae"], torch_dtype=torch.float32)
+        modular.load_components(names=["vae"], dtype=torch.float32)
     modular.update_components(
         tokenizer=TextProcessor.from_spec(load_path, _spec(index, "tokenizer"))
     )
