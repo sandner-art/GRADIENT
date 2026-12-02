@@ -244,6 +244,15 @@ class ExploreOp(BaseModel):
         description="Keep the region's coarse structure: below 1/lock_low of the latent "
         "resolution it stays the parent's; only finer detail is new (zoom, deblur)",
     )
+    guidance_inside: float | None = Field(
+        default=None,
+        ge=0,
+        le=30,
+        description="Spatial guidance: CFG inside the region (SD 1.x, SDXL, SD 3.x); None = the render's",
+    )
+    guidance_outside: float | None = Field(
+        default=None, ge=0, le=30, description="Spatial guidance: CFG outside the region"
+    )
     label: str | None = None
 
 
@@ -401,6 +410,8 @@ class ExploreBranchesRequest(ExploreBase):
         description="Every branch keeps the region's coarse structure (below 1/lock_low of the "
         "latent resolution); only finer detail is new",
     )
+    guidance_inside: float | None = Field(default=None, ge=0, le=30)
+    guidance_outside: float | None = Field(default=None, ge=0, le=30)
     feature_model: str | None = None
 
 
@@ -413,8 +424,8 @@ class ExploreBranch(BaseModel):
     outside_change: float | None = Field(default=None, description="Distance outside the region")
     sharpness: float | None = Field(
         default=None,
-        description="Fine detail in the region compared with the image (Laplacian variance "
-        "ratio): above 1 sharper, below 1 softer",
+        description="Fine detail in the region compared with the image (ratio of Laplacian "
+        "std; a flat region counts as 2 levels): above 1 sharper, below 1 softer",
     )
     seam: float | None = Field(
         default=None,
@@ -773,3 +784,41 @@ class FixCanvasResponse(BaseModel):
     known: list[int] = Field(..., description="x0, y0, x1, y1 of the kept part in the view")
     width: int
     height: int
+
+
+# --------------------------------------------------------------------------- refocus
+class RefocusRequest(BaseModel):
+    image_base64: str
+    mask_base64: str | None = Field(
+        default=None, description="What should be in focus (its depth is the focal plane)"
+    )
+    focus: float | None = Field(
+        default=None, ge=0, le=1, description="Focal plane as nearness (1 = nearest); overrides"
+    )
+    aperture: float = Field(
+        default=12, ge=0, le=64, description="Largest blur diameter, px per 512 px of the picture"
+    )
+    depth_of_field: float = Field(
+        default=0.08, ge=0, le=0.9, description="Nearness range around the focus that stays sharp"
+    )
+    use_depth: bool = Field(default=True, description="Use a depth model when one is installed")
+    depth_model: str | None = None
+
+
+class RefocusResponse(BaseModel):
+    image_base64: str
+    width: int
+    height: int
+    focus: float
+    depth_base64: str = Field(..., description="Nearness (white = near), or the region's stand-in")
+    depth_model: str | None = None
+    in_focus_mask_base64: str | None = Field(
+        default=None, description="Newly in focus but soft in the picture: deblur there"
+    )
+    revealed_mask_base64: str | None = Field(
+        default=None, description="Behind blurred foreground edges: background to redraw"
+    )
+    sharpness: float
+    note: str | None = None
+    parameters: dict
+    performance_ms: float

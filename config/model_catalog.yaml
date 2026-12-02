@@ -1228,6 +1228,31 @@ models:
     verified: true
     notes: "Size is approximate."
 
+  - id: depth-anything-v2-small
+    name: "Depth Anything V2 Small"
+    type: vision
+    family: depth_anything
+    source: huggingface
+    repo_id: depth-anything/Depth-Anything-V2-Small-hf
+    revision: main
+    files: null
+    allow_patterns: ["*.json", "*.safetensors"]
+    ignore_patterns: null
+    variant: null
+    torch_dtype: float32
+    gated: false
+    license: apache-2.0
+    size_gb: 0.1
+    min_vram_gb: 1
+    pipeline: DepthAnythingForDepthEstimation
+    base_model_family: null
+    defaults: null
+    tags: [vision, lab, depth]
+    description: "Monocular relative depth (24.8M parameters). The Explorer's Refocus uses it to blur by depth; without it, the marked region stands in for the near plane."
+    homepage: https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf
+    verified: false
+    notes: "Only the Small model is Apache-2.0 (Base and Large are non-commercial). Size is approximate."
+
   - id: clip-vit-b32
     name: "CLIP ViT-B/32 (OpenAI)"
     type: vision

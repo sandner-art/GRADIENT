@@ -613,6 +613,9 @@ export interface ExploreOp {
 	label: string | null;
 	/** the region keeps the parent's coarse structure (blocks of this many latent pixels) */
 	lock_low?: number | null;
+	/** spatial guidance: CFG inside / outside the region (null = the render's) */
+	guidance_inside?: number | null;
+	guidance_outside?: number | null;
 }
 
 export interface ExploreBaseBody {
@@ -715,6 +718,22 @@ export interface ExploreBranch {
 	sharpness?: number | null;
 	/** edges on the region's border vs beside it: about 1 = no visible seam */
 	seam?: number | null;
+}
+
+/** Refocus: a depth-layered lens blur and where the model should redraw. */
+export interface RefocusResponse {
+	image_base64: string;
+	width: number;
+	height: number;
+	focus: number;
+	depth_base64: string;
+	depth_model: string | null;
+	in_focus_mask_base64: string | null;
+	revealed_mask_base64: string | null;
+	sharpness: number;
+	note: string | null;
+	parameters: Record<string, unknown>;
+	performance_ms: number;
 }
 
 /** Pan or zoom out: the new view, the kept part in place, the region to generate. */

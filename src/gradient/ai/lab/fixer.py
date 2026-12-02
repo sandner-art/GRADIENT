@@ -33,6 +33,7 @@ from .explorer import (
     _branch,
     _effective_request,
     _within,
+    detail_ratio,
     laplacian_energy,
     mask_array,
     pixel_mask,
@@ -116,8 +117,7 @@ def zoom(request: FixZoomRequest) -> FixZoomResponse:
 
 def sharpness_ratio(new: Image.Image, old: Image.Image, mask: np.ndarray) -> float | None:
     """Fine detail of `new` in the region compared with `old` (1 = as sharp)."""
-    base = laplacian_energy(old, mask)
-    return round(laplacian_energy(new, mask) / base, 3) if base > 1e-6 else None
+    return round(detail_ratio(laplacian_energy(new, mask), laplacian_energy(old, mask)), 3)
 
 
 def paste(request: FixPasteRequest) -> FixPasteResponse:

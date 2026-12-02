@@ -397,6 +397,15 @@ def pixel_mask(mask_b64: str | None, width: int, height: int, feather: int = 8) 
     return np.clip(2 * _box_blur(m, max(1, feather // 2)) - 1, 0, 1) * (m > 0.5)
 
 
+DETAIL_FLOOR = 2.0  # Laplacian std (levels) below which a region counts as flat
+
+
+def detail_ratio(new: float, old: float) -> float:
+    """Fine detail of new against old as a ratio of Laplacian std (×2 = twice the contrast of
+    fine detail); a flat reference counts as DETAIL_FLOOR, so the ratio stays readable."""
+    return math.sqrt(max(new, 0.0)) / max(math.sqrt(max(old, 0.0)), DETAIL_FLOOR)
+
+
 def laplacian_energy(img: Image.Image, mask: np.ndarray | None = None) -> float:
     """Fine detail: the variance of the luminance Laplacian (in the region, if given)."""
     g = np.asarray(img.convert("L"), np.float32)
@@ -714,6 +723,12 @@ def _branch(parent: Trajectory, ops: list[ExploreOp]) -> list[Trajectory]:
             pack=lambda z: _pack_like(pipe, z, like),
             inner=latent_mask(pipe, flat, op.mask_base64, req.width, req.height),
         )
+    probes: list = [lock]
+    if op.guidance_inside is not None or op.guidance_outside is not None:
+        from .refocus import SpatialGuidance
+
+        region = torch.from_numpy(mask_array(op.mask_base64, req.width, req.height))[None, None]
+        probes.append(SpatialGuidance(region, op.guidance_inside, op.guidance_outside))
     overrides: dict = {"image": image}
     if op.mix_prompt:
         overrides.update(_mixed_embeddings(pipe, req, req.prompt, op.mix_prompt, op.mix_weight))
@@ -727,7 +742,7 @@ def _branch(parent: Trajectory, ops: list[ExploreOp]) -> list[Trajectory]:
         task="image2image",
         strength=branch_strength(n - k, parent.total, start_rounding(i2i)),
         num_outputs=len(ops),
-        probes=[lock, rec],
+        probes=[*probes, rec],
         call_overrides=overrides,
     )
     if not rec.latents or len(rec.latents[0]) != n - k:
@@ -1368,6 +1383,10 @@ def explore_branches(request: ExploreBranchesRequest) -> ExploreBranchesResponse
             change["lora_weight"] = spec.lora_weight
         if request.lock_low:
             change["lock_low"] = request.lock_low
+        if request.guidance_inside is not None:
+            change["guidance_inside"] = request.guidance_inside
+        if request.guidance_outside is not None:
+            change["guidance_outside"] = request.guidance_outside
         ops.append(inherit(t, k, request.mask_base64, spec.kind, seed, **change))
 
     for op in ops:  # the path shows these labels
@@ -1382,7 +1401,7 @@ def explore_branches(request: ExploreBranchesRequest) -> ExploreBranchesResponse
         path = [*request.path, op]
         _remember(_key(req, request, path), branch)
         inside, outside, _ = region_distance(fm, t.image, branch.image, mask)
-        sharp = laplacian_energy(branch.image, mask) / ref_detail if ref_detail > 1e-6 else None
+        sharp = detail_ratio(laplacian_energy(branch.image, mask), ref_detail)
         seam = seam_score(branch.image, mask) if request.mask_base64 else None
         params = {
             **base_params,

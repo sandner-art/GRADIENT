@@ -48,6 +48,8 @@ from gradient.ai.lab.models import (
     GuidanceMapResponse,
     QuantReportRequest,
     QuantReportResponse,
+    RefocusRequest,
+    RefocusResponse,
     SensitivityRequest,
     SensitivityResponse,
     StyleCheckRequest,
@@ -59,6 +61,7 @@ from gradient.ai.lab.models import (
 )
 from gradient.ai.lab.probes import attention_layers
 from gradient.ai.lab.quant_report import quantization_report
+from gradient.ai.lab.refocus import refocus
 from gradient.ai.lab.style_check import style_check
 from gradient.ai.lab.taylor import taylor_preview
 from gradient.api.job_kinds import label_for, register_lab_kind
@@ -85,6 +88,7 @@ EXPLORE_TOKENS = register_lab_kind(
 EXPLORE_BRANCHES = register_lab_kind("explore_branches", explore_branches, ExploreBranchesRequest)
 FIX_PASTE = register_lab_kind("fix_paste", paste, FixPasteRequest)
 FIX_UPSCALE = register_lab_kind("fix_upscale", upscale, FixUpscaleRequest)
+REFOCUS = register_lab_kind("refocus", refocus, RefocusRequest)
 SENSITIVITY = register_lab_kind("sensitivity", sensitivity_sweep, SensitivityRequest)
 VARIANCE = register_lab_kind("variance_map", variance_map, VarianceRequest)
 GUIDANCE_MAP = register_lab_kind("guidance_map", guidance_map, GuidanceMapRequest)
@@ -242,6 +246,18 @@ async def handle_fix_upscale(request: FixUpscaleRequest = Body(...)):
         return await _run_lab(FIX_UPSCALE, request, priority=0)  # long, like a render
     except Exception as e:
         raise to_http_error(e, "tiled upscale") from e
+
+
+@router.post(
+    "/lab/fix/refocus",
+    response_model=RefocusResponse,
+    summary="Refocus: a depth-layered lens blur around a new focal plane, and where to redraw",
+)
+async def handle_fix_refocus(request: RefocusRequest = Body(...)):
+    try:
+        return await _run_lab(REFOCUS, request)
+    except Exception as e:
+        raise to_http_error(e, "refocus") from e
 
 
 @router.post(

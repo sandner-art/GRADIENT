@@ -18,6 +18,7 @@ import type {
 	FixPasteResponse,
 	FixUpscaleResponse,
 	FixZoomResponse,
+	RefocusResponse,
 	Text2ImageRequest
 } from '#lib/types.js';
 import { emptyPanorama, placeView, type Panorama } from '#lib/lab/panorama.js';
@@ -55,6 +56,8 @@ export const explore = $state<{
 	upscaled: FixUpscaleResponse | null;
 	/** the panorama the pans build (null: no pans yet) */
 	panorama: Panorama | null;
+	/** the latest refocus: its depth and the masks to redraw */
+	refocused: RefocusResponse | null;
 	start: ExploreStartResponse | null;
 	/** the region as a PNG data URL (white = region); null = the whole image */
 	mask: string | null;
@@ -69,6 +72,7 @@ export const explore = $state<{
 	zooms: [],
 	upscaled: null,
 	panorama: null,
+	refocused: null,
 	start: null,
 	mask: null,
 	map: null,
@@ -143,6 +147,7 @@ export function openSession(session: ExploreSession) {
 	explore.zooms = [];
 	explore.upscaled = null;
 	explore.panorama = null;
+	explore.refocused = null;
 	clearResults();
 	explore.step = 0;
 }
@@ -203,11 +208,18 @@ export async function suggestWords(
 	if (res) explore.tokens = res;
 }
 
+export interface BranchOptions {
+	/** keep the region's coarse structure: blocks of this many latent pixels (null = off) */
+	lockLow?: number | null;
+	/** spatial guidance: CFG inside and outside the region (null = the render's) */
+	guidanceInside?: number | null;
+	guidanceOutside?: number | null;
+}
+
 export async function renderBranches(
 	specs: ExploreBranchSpec[],
 	featureModel: string | null = null,
-	/** keep the region's coarse structure: blocks of this many latent pixels (null = off) */
-	lockLow: number | null = null
+	opts: BranchOptions = {}
 ) {
 	if (!specs.length) {
 		explore.error = 'Pick at least one branch (variations, a word, a mix or a LoRA weight).';
@@ -220,7 +232,9 @@ export async function renderBranches(
 			step: explore.step,
 			branches: specs,
 			feature_model: featureModel,
-			lock_low: lockLow
+			lock_low: opts.lockLow ?? null,
+			guidance_inside: opts.guidanceInside ?? null,
+			guidance_outside: opts.guidanceOutside ?? null
 		})
 	);
 	if (res) explore.branches = res;
@@ -451,6 +465,38 @@ export async function panoramaNow(): Promise<string | null> {
 	const start = explore.start;
 	if (!p || !start) return null;
 	return (await placeView(p, start.image_base64)).image;
+}
+
+/**
+ * Refocus: a lens blur by depth around the marked region's depth (or the region itself
+ * without a depth model). The result becomes the explored picture, with the part that came
+ * into focus marked (deblur it), and the revealed background ready to mark.
+ */
+export async function refocusImage(o: {
+	aperture: number;
+	depthOfField: number;
+	useDepth: boolean;
+}): Promise<RefocusResponse | null> {
+	const s = explore.session;
+	const start = explore.start;
+	if (!s || !start) return null;
+	const res = await run('Refocusing…', () =>
+		post<RefocusResponse>('/lab/fix/refocus', {
+			image_base64: start.image_base64,
+			mask_base64: explore.mask,
+			aperture: o.aperture,
+			depth_of_field: o.depthOfField,
+			use_depth: o.useDepth
+		})
+	);
+	if (!res) return null;
+	const view = `data:image/png;base64,${res.image_base64}`;
+	const longest = Math.max(res.width, res.height);
+	openPicture(view, res.width, res.height, s.base_request, `refocus · ${s.source}`, longest);
+	explore.refocused = res;
+	explore.mask = res.in_focus_mask_base64;
+	await loadImage();
+	return res;
 }
 
 /** Upscale the image by tiles: enlarged, each tile's detail redrawn at the model's size. */

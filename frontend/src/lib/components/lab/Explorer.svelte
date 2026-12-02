@@ -22,6 +22,7 @@
 		openSession,
 		panoramaNow,
 		pasteBack,
+		refocusImage,
 		renderBranches,
 		replaceWord,
 		setPicturePrompt,
@@ -59,6 +60,30 @@
 	let lockLow = $state(0);
 	let zoomContext = $state(0.5);
 	let panAmount = $state(0.25);
+	/** spatial guidance (null = the render's own CFG) */
+	let guidanceIn = $state<number | null>(null);
+	let guidanceOut = $state<number | null>(null);
+	let aperture = $state(12);
+	let depthOfField = $state(0.08);
+	let useDepth = $state(true);
+
+	async function refocus() {
+		const res = await refocusImage({ aperture, depthOfField, useDepth });
+		if (res?.in_focus_mask_base64) preset('deblur');
+	}
+
+	function markRefocus(which: 'focus' | 'revealed') {
+		const r = explore.refocused;
+		if (!r) return;
+		if (which === 'focus') {
+			explore.mask = r.in_focus_mask_base64;
+			preset('deblur');
+		} else {
+			explore.mask = r.revealed_mask_base64;
+			lockLow = 8; // keep the blurred colours, redraw what is behind
+			explore.step = Math.min(Math.max(0, steps - 1), Math.round(steps * 0.35));
+		}
+	}
 
 	async function move(m: CameraMove) {
 		if (await cameraMove(m)) {
@@ -289,7 +314,11 @@
 			return;
 		}
 		viewing = null;
-		await renderBranches(specs, featureModel, lockLow || null);
+		await renderBranches(specs, featureModel, {
+			lockLow: lockLow || null,
+			guidanceInside: guidanceIn,
+			guidanceOutside: guidanceOut
+		});
 		if (explore.branches?.branches.length) viewing = 1; // step through them with ← →
 	}
 
@@ -738,6 +767,38 @@
 						{#each LOCKS as [v, text] (v)}<option value={v}>{text}</option>{/each}
 					</select>
 				</label>
+				{#if !compact}
+					<div
+						class="text-xs"
+						title="Stronger guidance inside the region sharpens it and makes it follow the prompt; weaker outside lets the rest relax (SD 1.x, SDXL, SD 3.x)"
+					>
+						<span class="text-gray-600 dark:text-gray-300"
+							>Guidance in the region / outside (empty: the render's)</span
+						>
+						<div class="mt-0.5 flex gap-2">
+							<input
+								type="number"
+								min="0"
+								max="30"
+								step="0.5"
+								placeholder="inside"
+								aria-label="Guidance inside the region"
+								class={ui.sized(ui.smallInput, 'w-24')}
+								bind:value={guidanceIn}
+							/>
+							<input
+								type="number"
+								min="0"
+								max="30"
+								step="0.5"
+								placeholder="outside"
+								aria-label="Guidance outside the region"
+								class={ui.sized(ui.smallInput, 'w-24')}
+								bind:value={guidanceOut}
+							/>
+						</div>
+					</div>
+				{/if}
 				{#if hasLora && !compact}
 					<label class="text-xs"
 						>LoRA weights to try
@@ -822,20 +883,6 @@
 								</button>
 								<div class="mt-1 flex items-center gap-1 text-xs">
 									<span class="flex-1 truncate font-medium" title={b.label}>{b.label}</span>
-									{#if b.sharpness !== null && b.sharpness !== undefined}
-										<span
-											class="text-gray-500"
-											title="Fine detail in the region compared with the image (above 1: sharper)"
-											>{sharpText(b.sharpness)}</span
-										>
-									{/if}
-									{#if b.seam !== null && b.seam !== undefined}
-										<span
-											class={b.seam > 1.5 ? 'text-amber-600' : 'text-gray-500'}
-											title="Edges along the region's border compared with edges beside it: about 1 = no visible seam, above 1.5 a visible one"
-											>seam {b.seam.toFixed(1)}</span
-										>
-									{/if}
 									{#if b.change !== null}
 										<span
 											class="h-1.5 w-10 rounded bg-gray-100 dark:bg-gray-700"
@@ -848,6 +895,24 @@
 										</span>
 									{/if}
 								</div>
+								{#if (b.sharpness ?? null) !== null || (b.seam ?? null) !== null}
+									<div class="mt-0.5 flex flex-wrap gap-x-2 text-[11px]">
+										{#if b.sharpness !== null && b.sharpness !== undefined}
+											<span
+												class="text-gray-500"
+												title="Fine detail in the region compared with the image (above 1: sharper)"
+												>{sharpText(b.sharpness)}</span
+											>
+										{/if}
+										{#if b.seam !== null && b.seam !== undefined}
+											<span
+												class={b.seam > 1.5 ? 'text-amber-600' : 'text-gray-500'}
+												title="Edges along the region's border compared with edges beside it: about 1 = no visible seam, above 1.5 a visible one"
+												>seam {b.seam.toFixed(1)}</span
+											>
+										{/if}
+									</div>
+								{/if}
 								<div class="mt-1 flex flex-wrap gap-x-2 text-xs">
 									{#if zoom}
 										<button
@@ -1040,6 +1105,82 @@
 							onclick={savePanorama}>↓ Save the panorama (with this view)</button
 						>
 					</p>
+				{/if}
+			</div>
+
+			<div class="{ui.card} space-y-3">
+				<h3 class="font-semibold">6 · Refocus</h3>
+				<p class={ui.help}>
+					Moves the focus to the marked region: a lens blur by depth (Depth Anything V2 Small from
+					the Models tab; without it, the region itself is the near plane). Then the model redraws
+					where the picture has nothing: <b>newly in focus</b> (soft before: marked for
+					<i>Deblur</i>) and the
+					<b>revealed background</b> behind blurred foreground edges. For emphasis without blur, use
+					<i>Guidance in the region / outside</i> under Branch.
+				</p>
+				<div class="flex flex-wrap items-end gap-3">
+					<label class="text-xs"
+						>Aperture (blur) <b>{aperture}</b>
+						<input
+							type="range"
+							min="2"
+							max="32"
+							step="1"
+							class="block w-36"
+							bind:value={aperture}
+						/>
+					</label>
+					<label class="text-xs"
+						>Depth of field
+						<select class={ui.sized(ui.smallInput, 'w-28')} bind:value={depthOfField}>
+							<option value={0.03}>shallow</option>
+							<option value={0.08}>medium</option>
+							<option value={0.2}>deep</option>
+						</select>
+					</label>
+					<label class="flex items-center gap-1 text-xs"
+						><input type="checkbox" bind:checked={useDepth} /> Depth model</label
+					>
+					<button
+						type="button"
+						class={ui.secondaryButton}
+						disabled={busy || (!explore.mask && !useDepth)}
+						onclick={refocus}
+						>{explore.mask ? 'Refocus on the marked region' : 'Refocus on the middle'}</button
+					>
+				</div>
+				{#if explore.refocused}
+					{@const r = explore.refocused}
+					<div class="flex flex-wrap items-start gap-3">
+						<LabImage
+							b64={r.depth_base64}
+							alt="Depth: white is near"
+							wrap="inline-block w-32"
+							class="h-auto w-full rounded"
+							file={{ tool: 'explore', map: 'depth', model: r.depth_model ?? 'region' }}
+						/>
+						<div class="space-y-1 text-xs">
+							<p class="text-gray-600 dark:text-gray-300">
+								Focus at nearness {r.focus.toFixed(2)} · {r.depth_model ?? 'no depth model'} · detail
+								×{r.sharpness.toFixed(2)} · saved to the gallery
+							</p>
+							{#if r.note}<p class={ui.help}>{r.note}</p>{/if}
+							<div class="flex flex-wrap gap-2">
+								<button
+									type="button"
+									class={ui.secondaryButton}
+									disabled={!r.in_focus_mask_base64}
+									onclick={() => markRefocus('focus')}>Mark: newly in focus</button
+								>
+								<button
+									type="button"
+									class={ui.secondaryButton}
+									disabled={!r.revealed_mask_base64}
+									onclick={() => markRefocus('revealed')}>Mark: revealed background</button
+								>
+							</div>
+						</div>
+					</div>
 				{/if}
 			</div>
 		{/if}
