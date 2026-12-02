@@ -2,8 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import {
 	explore,
+	joinTerms,
 	openFromParams,
 	openPicture,
+	OUTPAINT_NEGATIVE,
 	pathFromParams,
 	pictureSize,
 	replaceWord,
@@ -79,5 +81,15 @@ describe('pictures', () => {
 	it("doesn't replay a picture's branch as a render", () => {
 		const branch = { model_id: 'm', prompt: 'p', explore_picture: true, explore_path: [] };
 		expect(openFromParams(branch, 'image #6')).toMatch(/as a picture/);
+	});
+});
+
+describe('outpaint prompts', () => {
+	it('adds terms once, keeping what is there', () => {
+		expect(joinTerms('blurry, Text', 'text, duplicate , frame')).toBe(
+			'blurry, Text, duplicate, frame'
+		);
+		expect(joinTerms(null, 'a, b')).toBe('a, b');
+		expect(OUTPAINT_NEGATIVE).toContain('extra head');
 	});
 });

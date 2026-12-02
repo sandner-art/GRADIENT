@@ -103,6 +103,7 @@ def test_clean():
     assert d.clean("This image shows a red barn.") == "A red barn."
     assert d.clean('<think>x</think>\n"a cat,\n on a mat"') == "A cat, on a mat"
     assert d.clean("  ") == ""
+    assert set(d.INSTRUCTIONS) == {"prompt", "tags", "detailed", "scene"}
 
 
 def test_ollama(fake):

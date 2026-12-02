@@ -30,7 +30,7 @@ from gradient.core.config import get_setting
 logger = logging.getLogger(__name__)
 
 Backend = Literal["ollama", "openai", "local"]
-Style = Literal["prompt", "tags", "detailed"]
+Style = Literal["prompt", "tags", "detailed", "scene"]
 
 #: what to ask for; the answer is used as the prompt as it is
 INSTRUCTIONS: dict[str, str] = {
@@ -43,6 +43,13 @@ INSTRUCTIONS: dict[str, str] = {
         "List tags for this image as for a booru-tagged image model: comma-separated, "
         "lowercase, most important first (subject, count, clothing, pose, setting, lighting, "
         "style), at most 30 tags. Only the tags."
+    ),
+    # for outpainting (pan, zoom out): what lies around the subject, not the subject again
+    "scene": (
+        "Describe what surrounds the main subject of this image, as it would continue beyond "
+        "the frame: the setting, background, surfaces and objects around it, how clothing or "
+        "the body continues, the lighting, colours and style. Do not describe the face or "
+        "who it is. A prompt for an image generator: under 40 words, plain phrases, no preamble."
     ),
     "detailed": (
         "Describe this image in detail for someone who will repaint it: subject, every "

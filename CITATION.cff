@@ -1,0 +1,31 @@
+# Citation metadata: GitHub's "Cite this repository" and Zenodo's record for each release
+# (the Zenodo GitHub integration archives every GitHub release with a DOI). Keep `version`
+# and `date-released` in step with pyproject.toml at each release (tests/test_citation.py).
+cff-version: 1.2.0
+message: "If you use GRADIENT in your research or art, please cite it as below."
+type: software
+title: "GRADIENT: Generative Research & Architectural Diffusion Interactive Exploration Navigation Toolkit"
+abstract: >-
+  GRADIENT is a local research workbench for diffusion image models (Stable Diffusion
+  1.x/2.x/XL, SD 3.5, FLUX, Qwen-Image and others). Besides rendering it measures what
+  models do: formation and sensitivity maps, seed variance and guidance maps, attention
+  and token ablation, an Explorer that branches a region from any denoising step, model
+  and adapter profiles, PBR texture maps, and scripted, logged experiments.
+authors:
+  - given-names: Daniel
+    family-names: Sandner
+    website: "https://sandner.art"
+repository-code: "https://github.com/sandner-art/gradient"
+url: "https://github.com/sandner-art/gradient"
+license: Apache-2.0
+version: 0.11.0
+date-released: "2026-12-02"
+keywords:
+  - diffusion models
+  - generative art
+  - interpretability
+  - image generation
+  - research software
+  - stable diffusion
+  - FLUX
+  - PBR textures

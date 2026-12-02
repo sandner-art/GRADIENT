@@ -207,11 +207,14 @@ This project is licensed under the Apache License, Version 2.0. See the `LICENSE
 
 ## Citation
 
+`CITATION.cff` holds the citation metadata: GitHub shows it as *Cite this repository* (APA and BibTeX), and Zenodo archives every GitHub release with a DOI (cite the release's DOI for the exact version you used).
+
 ```bibtex
-@software{Sandner_GRADIENT_2025,
+@software{Sandner_GRADIENT,
   author = {Sandner, Daniel},
   title = {{GRADIENT: Generative Research \& Architectural Diffusion Interactive Exploration Navigation Toolkit}},
-  year = {2025},
+  year = {2026},
+  version = {0.11.0},
   url = {https://github.com/sandner-art/gradient}
 }
 ```

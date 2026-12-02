@@ -15,6 +15,7 @@
 		backTo,
 		cameraMove,
 		type CameraMove,
+		type MovePrompt,
 		continueFrom,
 		explore,
 		exploreUpscaled,
@@ -96,10 +97,12 @@
 		free: [0, 0, 'free: from noise, nothing kept']
 	};
 	let moveStart = $state('anchored');
+	/** the prompt for the new part: surroundings (default), a vision model's, or the picture's */
+	let movePrompt = $state<MovePrompt>('scene');
 
 	async function move(m: CameraMove) {
 		const [at, lock] = MOVE_STARTS[moveStart] ?? MOVE_STARTS.anchored;
-		if (await cameraMove(m, at)) {
+		if (await cameraMove(m, at, movePrompt)) {
 			lockLow = lock;
 			variations = Math.max(variations, 4);
 		}
@@ -392,6 +395,7 @@
 			zoomContext,
 			panAmount,
 			moveStart,
+			movePrompt,
 			upscaleFactor,
 			upscaleDetail,
 			aperture,
@@ -424,6 +428,8 @@
 				method = s.method;
 			if (typeof s.loraWeights === 'string') loraWeights = s.loraWeights;
 			if (typeof s.moveStart === 'string' && s.moveStart in MOVE_STARTS) moveStart = s.moveStart;
+			if (s.movePrompt === 'scene' || s.movePrompt === 'describe' || s.movePrompt === 'keep')
+				movePrompt = s.movePrompt;
 			if (typeof s.useDepth === 'boolean') useDepth = s.useDepth;
 			if (typeof s.depthModel === 'string' || s.depthModel === null)
 				depthModel = s.depthModel as string | null;
@@ -1172,8 +1178,9 @@
 					continuation of the kept one) and a ring along the seam are marked. <b>Start</b> sets
 					where branches begin: <i>anchored</i> lets the pre-fill set the layout, so the model
 					continues the picture instead of composing a new one around it; <i>free</i> starts from
-					noise. Describe what the new part should show in the prompt above. Render branches,
-					compare (each shows its
+					noise. The <b>prompt for the new part</b> asks for the surroundings by default (the
+					picture's own prompt would ask for its subject again), or a vision model describes them
+					(✨ Describe's model); edit it above. Render branches, compare (each shows its
 					<i>seam</i>: about 1 = invisible), and <b>Continue from here</b> on the best one. Pans build
 					a panorama.
 				</p>
@@ -1191,6 +1198,14 @@
 							>
 						{/each}
 					</div>
+					<label class="text-xs"
+						>Prompt for the new part
+						<select class={ui.sized(ui.smallInput, 'w-64')} bind:value={movePrompt}>
+							<option value="scene">the surroundings (works as it is)</option>
+							<option value="describe">a vision model describes the surroundings</option>
+							<option value="keep">keep the picture's prompt</option>
+						</select>
+					</label>
 					<label class="text-xs"
 						>Start
 						<select class={ui.sized(ui.smallInput, 'w-64')} bind:value={moveStart}>

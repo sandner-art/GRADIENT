@@ -22,6 +22,7 @@ import type {
 	Text2ImageRequest
 } from '#lib/types.js';
 import { emptyPanorama, placeView, type Panorama } from '#lib/lab/panorama.js';
+import { describeSettings } from '#lib/stores/describe.svelte.js';
 import { apiErrorMessage } from '#lib/utils/format.js';
 
 export interface ExploreSession {
@@ -420,6 +421,58 @@ export async function pasteBack(branch: ExploreBranch): Promise<FixPasteResponse
 
 export type CameraMove = { move: 'pan'; dx: number; dy: number } | { move: 'out'; factor: number };
 
+/**
+ * The prompt for the new part of a pan or zoom out. The picture's own prompt asks for its
+ * subject again (a portrait's asks for another face), so by default the new part gets a
+ * prompt for the surroundings; or a vision model describes them; or the prompt stays.
+ */
+export type MovePrompt = 'scene' | 'describe' | 'keep';
+export const OUTPAINT_PROMPT =
+	'the surroundings of the scene, background and environment continuing naturally, ' +
+	'same lighting, colours and style, detailed';
+export const OUTPAINT_SUFFIX = 'continuing naturally, same lighting, colours and style';
+export const OUTPAINT_NEGATIVE =
+	'duplicate, second person, extra head, extra face, frame, border, text, watermark';
+
+/** "a, b" + "b, c" -> "a, b, c" (words already there aren't added again) */
+export function joinTerms(base: string | null | undefined, extra: string): string {
+	const terms = (base ?? '')
+		.split(',')
+		.map((t) => t.trim())
+		.filter(Boolean);
+	for (const t of extra.split(',').map((x) => x.trim()))
+		if (t && !terms.some((have) => have.toLowerCase() === t.toLowerCase())) terms.push(t);
+	return terms.join(', ');
+}
+
+/** The prompt and negative prompt for the new part (null: keep the picture's). */
+async function movePrompts(
+	mode: MovePrompt,
+	image: string,
+	negative: string | null | undefined
+): Promise<{ prompt: string; negative_prompt: string; note?: string } | null> {
+	if (mode === 'keep') return null;
+	const negative_prompt = joinTerms(negative, OUTPAINT_NEGATIVE);
+	if (mode === 'describe') {
+		try {
+			const res = await post<{ text: string; model: string }>('/describe', {
+				image_base64: image,
+				style: 'scene',
+				backend: describeSettings.backend,
+				model: describeSettings.model
+			});
+			return { prompt: `${res.text.replace(/[.\s]+$/, '')}, ${OUTPAINT_SUFFIX}`, negative_prompt };
+		} catch (e) {
+			return {
+				prompt: OUTPAINT_PROMPT,
+				negative_prompt,
+				note: `Describe didn't work (${apiErrorMessage(e)}): the surroundings prompt is used`
+			};
+		}
+	}
+	return { prompt: OUTPAINT_PROMPT, negative_prompt };
+}
+
 const ARROWS: Record<string, string> = { '1,0': '→', '-1,0': '←', '0,1': '↓', '0,-1': '↑' };
 
 /**
@@ -428,14 +481,32 @@ const ARROWS: Record<string, string> = { '1,0': '→', '-1,0': '←', '0,1': '�
  * compose; later = the pre-filled continuation of the kept part sets the layout). Pans also
  * build a panorama.
  */
-export async function cameraMove(m: CameraMove, startAt = 0.25): Promise<boolean> {
+export async function cameraMove(
+	m: CameraMove,
+	startAt = 0.25,
+	promptMode: MovePrompt = 'scene'
+): Promise<boolean> {
 	const s = explore.session;
 	const start = explore.start;
 	if (!s || !start) return false;
-	const res = await run(m.move === 'pan' ? 'Moving the view…' : 'Zooming out…', () =>
-		post<FixCanvasResponse>('/lab/fix/canvas', { image_base64: start.image_base64, ...m })
-	);
-	if (!res) return false;
+	const label = promptMode === 'describe' ? 'Describing the surroundings…' : 'Moving the view…';
+	const done = await run(label, async () => {
+		const [view, prompts] = await Promise.all([
+			post<FixCanvasResponse>('/lab/fix/canvas', { image_base64: start.image_base64, ...m }),
+			movePrompts(promptMode, start.image_base64, s.base_request.negative_prompt)
+		]);
+		return { view, prompts };
+	});
+	if (!done) return false;
+	const res = done.view;
+	if (done.prompts?.note) explore.error = done.prompts.note;
+	const request = done.prompts
+		? {
+				...s.base_request,
+				prompt: done.prompts.prompt,
+				negative_prompt: done.prompts.negative_prompt
+			}
+		: s.base_request;
 	let panorama: Panorama | null = null;
 	if (m.move === 'pan') {
 		try {
@@ -450,10 +521,10 @@ export async function cameraMove(m: CameraMove, startAt = 0.25): Promise<boolean
 		}
 	}
 	const arrow = m.move === 'pan' ? (ARROWS[`${Math.sign(m.dx)},${Math.sign(m.dy)}`] ?? '↗') : '';
-	const label = m.move === 'pan' ? `pan ${arrow}` : `zoom out ×${m.factor}`;
+	const source = m.move === 'pan' ? `pan ${arrow}` : `zoom out ×${m.factor}`;
 	const view = `data:image/png;base64,${res.image_base64}`;
 	const longest = Math.max(res.width, res.height);
-	openPicture(view, res.width, res.height, s.base_request, label, longest);
+	openPicture(view, res.width, res.height, request, source, longest);
 	explore.panorama = panorama;
 	explore.mask = res.mask_base64;
 	const ok = await loadImage();

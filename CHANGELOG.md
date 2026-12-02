@@ -30,6 +30,7 @@
 
 ### Explorer
 - **Pan and zoom out** no longer draw a new picture around the kept one: the new part is pre-filled with a smooth continuation of the kept part, and **Start** (*anchored* by default: from 25 %, broad layout kept; *close*; *free*) sets where branches begin.
+- **A prompt for the new part** of a pan or zoom out, out of the box: the surroundings (with *duplicate, second person, extra head…* added to the negative prompt), or a vision model's description of what surrounds the subject (Describe's new *scene* style), or the picture's own.
 - **Save** every image the Explorer shows: the current image and each branch in the viewer too.
 
 ### Maps
@@ -40,6 +41,9 @@
 
 ### Describe
 - **✨ Describe** writes a prompt for a picture with a vision model: Ollama, an OpenAI-compatible server (LM Studio, llama.cpp, vLLM) or a local model (SmolVLM2 2.2B / 500M in the catalog). In the Explorer, Image-to-Image and the drop dialog. `describe.*` settings; `POST /api/v1/describe`, `GET /api/v1/describe/models`.
+
+### Citation
+- `CITATION.cff` for GitHub's *Cite this repository* and the Zenodo record of each release (a test keeps its version in step with `pyproject.toml`).
 
 ### Install and update
 - `update.ps1` / `update.sh` reinstall the packages and rebuild the web UI when the code is current but the install is older (patches applied with `git am`, a pull by hand), instead of saying "Already up to date". `-Check` says so too.
