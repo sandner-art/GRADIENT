@@ -720,6 +720,44 @@ export interface ExploreBranch {
 	seam?: number | null;
 }
 
+/** Region suggestions: what an open-vocabulary detector found. */
+export interface DetectedRegion {
+	label: string;
+	score: number;
+	box: number[];
+	phrase: string | null;
+	mask_base64: string | null;
+}
+export interface DetectResponse {
+	regions: DetectedRegion[];
+	detector: string;
+	width: number;
+	height: number;
+}
+export interface FixCandidate {
+	score: number;
+	detail: number;
+	identity: number;
+	seam: number | null;
+	image_base64: string | null;
+}
+export interface FixAutoResponse {
+	image_base64: string;
+	width: number;
+	height: number;
+	regions: {
+		label: string | null;
+		box: number[];
+		factor: number;
+		chosen: number;
+		candidates: FixCandidate[];
+	}[];
+	detector: string | null;
+	seed: number;
+	parameters: Record<string, unknown>;
+	performance_ms: number;
+}
+
 /** Refocus: a depth-layered lens blur and where the model should redraw. */
 export interface RefocusResponse {
 	image_base64: string;

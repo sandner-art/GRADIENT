@@ -14,6 +14,8 @@ import type {
 	ExploreOp,
 	ExploreStartResponse,
 	ExploreTokensResponse,
+	DetectResponse,
+	FixAutoResponse,
 	FixCanvasResponse,
 	FixPasteResponse,
 	FixUpscaleResponse,
@@ -59,6 +61,10 @@ export const explore = $state<{
 	panorama: Panorama | null;
 	/** the latest refocus: its depth and the masks to redraw */
 	refocused: RefocusResponse | null;
+	/** regions the detector found in the current image */
+	found: DetectResponse | null;
+	/** the latest Auto fix: what it chose per region */
+	autofix: FixAutoResponse | null;
 	start: ExploreStartResponse | null;
 	/** the region as a PNG data URL (white = region); null = the whole image */
 	mask: string | null;
@@ -74,6 +80,8 @@ export const explore = $state<{
 	upscaled: null,
 	panorama: null,
 	refocused: null,
+	found: null,
+	autofix: null,
 	start: null,
 	mask: null,
 	map: null,
@@ -149,6 +157,8 @@ export function openSession(session: ExploreSession) {
 	explore.upscaled = null;
 	explore.panorama = null;
 	explore.refocused = null;
+	explore.found = null;
+	explore.autofix = null;
 	clearResults();
 	explore.step = 0;
 }
@@ -575,6 +585,69 @@ export async function refocusImage(o: {
 	explore.mask = res.in_focus_mask_base64;
 	await loadImage();
 	return res;
+}
+
+/** Find faces, eyes, hands, text (or any phrase) in the current image: regions to fix. */
+export async function findRegions(targets: string[], threshold = 0.2) {
+	const start = explore.start;
+	if (!start || !targets.length) return;
+	const res = await run('Finding regions…', () =>
+		post<DetectResponse>('/lab/fix/detect', {
+			image_base64: start.image_base64,
+			targets,
+			threshold
+		})
+	);
+	if (res) explore.found = res;
+	if (res && !res.regions.length) explore.error = `None found: ${targets.join(', ')}`;
+}
+
+/**
+ * Auto fix: each region (the found ones, else the marked one) zoomed in, candidates
+ * branched with the structure kept, the best by its fix score pasted back. The result
+ * becomes the explored picture; explore.autofix says what was chosen.
+ */
+export async function autoFix(o: {
+	candidates: number;
+	regions?: { mask: string; label: string }[];
+}) {
+	const s = explore.session;
+	const start = explore.start;
+	if (!s || !start) return;
+	const regions = o.regions ?? (explore.mask ? [{ mask: explore.mask, label: 'marked' }] : []);
+	if (!regions.length) {
+		explore.error = 'Find regions or mark one first.';
+		return;
+	}
+	const res = await run(`Fixing ${regions.length} region${regions.length > 1 ? 's' : ''}…`, () =>
+		post<FixAutoResponse>('/lab/fix/auto', {
+			base_request: s.base_request,
+			image_base64: start.image_base64,
+			regions: regions.map((r) => ({
+				mask_base64: r.mask,
+				label: r.label === 'marked' ? null : r.label
+			})),
+			candidates: o.candidates
+		})
+	);
+	if (!res) return;
+	const fixed = `data:image/png;base64,${res.image_base64}`;
+	const longest = Math.max(res.width, res.height);
+	openPicture(fixed, res.width, res.height, s.base_request, `auto fixed · ${s.source}`, longest);
+	explore.autofix = res;
+	await loadImage();
+}
+
+/** Rank branches as Auto fix does: more detail, the look kept, no seam (higher is better). */
+export function fixScore(
+	b: { sharpness?: number | null; seam?: number | null; change: number | null },
+	maxChange: number
+): number | null {
+	if (b.sharpness === null || b.sharpness === undefined) return null;
+	const gain = Math.log2(Math.min(Math.max(b.sharpness, 0.5), 3));
+	const drift = maxChange > 0 && b.change !== null ? (b.change / maxChange) * 0.5 : 0;
+	const edge = Math.max(0, (b.seam ?? 1) - 1.3);
+	return gain - drift - edge;
 }
 
 /** Upscale the image by tiles: enlarged, each tile's detail redrawn at the model's size. */

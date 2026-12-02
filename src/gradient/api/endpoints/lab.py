@@ -15,9 +15,10 @@ from gradient.ai.diffusion.loading import get_loaded_entry
 from gradient.ai.lab.ablation import token_ablation
 from gradient.ai.lab.attention import attention_maps
 from gradient.ai.lab.concept_attention import concept_attention_maps, concept_support
+from gradient.ai.lab.detect import detect
 from gradient.ai.lab.embed import decode_image, embed
 from gradient.ai.lab.explorer import explore_branches, explore_map, explore_start, explore_tokens
-from gradient.ai.lab.fixer import canvas, paste, upscale, zoom
+from gradient.ai.lab.fixer import auto_fix, canvas, paste, upscale, zoom
 from gradient.ai.lab.maps import guidance_map, sensitivity_sweep, variance_map
 from gradient.ai.lab.models import (
     AblationRequest,
@@ -26,6 +27,8 @@ from gradient.ai.lab.models import (
     AttentionMapResponse,
     ConceptAttentionRequest,
     ConceptAttentionResponse,
+    DetectRequest,
+    DetectResponse,
     EmbedRequest,
     EmbedResponse,
     ExploreBranchesRequest,
@@ -36,6 +39,8 @@ from gradient.ai.lab.models import (
     ExploreStartResponse,
     ExploreTokensRequest,
     ExploreTokensResponse,
+    FixAutoRequest,
+    FixAutoResponse,
     FixCanvasRequest,
     FixCanvasResponse,
     FixPasteRequest,
@@ -89,6 +94,7 @@ EXPLORE_BRANCHES = register_lab_kind("explore_branches", explore_branches, Explo
 FIX_PASTE = register_lab_kind("fix_paste", paste, FixPasteRequest)
 FIX_UPSCALE = register_lab_kind("fix_upscale", upscale, FixUpscaleRequest)
 REFOCUS = register_lab_kind("refocus", refocus, RefocusRequest)
+FIX_AUTO = register_lab_kind("fix_auto", auto_fix, FixAutoRequest)
 SENSITIVITY = register_lab_kind("sensitivity", sensitivity_sweep, SensitivityRequest)
 VARIANCE = register_lab_kind("variance_map", variance_map, VarianceRequest)
 GUIDANCE_MAP = register_lab_kind("guidance_map", guidance_map, GuidanceMapRequest)
@@ -246,6 +252,41 @@ async def handle_fix_upscale(request: FixUpscaleRequest = Body(...)):
         return await _run_lab(FIX_UPSCALE, request, priority=0)  # long, like a render
     except Exception as e:
         raise to_http_error(e, "tiled upscale") from e
+
+
+@router.post(
+    "/lab/fix/detect",
+    response_model=DetectResponse,
+    summary="Find faces, eyes, hands, text (or any phrase): regions to mark and fix",
+)
+async def handle_fix_detect(request: DetectRequest = Body(...)):
+    try:
+        return await run_gpu_task(detect, request)  # a model on the GPU, nothing saved
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.get(
+    "/lab/detectors",
+    response_model=list[str],
+    summary="Installed detectors (OWLv2, Grounding DINO)",
+)
+async def handle_detectors():
+    from gradient.ai.lab.detect import installed_detectors
+
+    return await asyncio.to_thread(installed_detectors)
+
+
+@router.post(
+    "/lab/fix/auto",
+    response_model=FixAutoResponse,
+    summary="Auto fix: each region (marked or found) zoomed, candidates branched, the best pasted",
+)
+async def handle_fix_auto(request: FixAutoRequest = Body(...)):
+    try:
+        return await _run_lab(FIX_AUTO, request, priority=0)  # long, like a render
+    except Exception as e:
+        raise to_http_error(e, "auto fix") from e
 
 
 @router.get(

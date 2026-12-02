@@ -1253,6 +1253,56 @@ models:
     verified: false
     notes: "Only the Small model is Apache-2.0 (Base and Large are non-commercial). Size is approximate."
 
+  - id: owlv2-base
+    name: "OWLv2 Base (open-vocabulary detector)"
+    type: vision
+    family: owlv2
+    source: huggingface
+    repo_id: google/owlv2-base-patch16-ensemble
+    revision: main
+    files: null
+    allow_patterns: ["*.json", "*.safetensors", "*.txt"]
+    ignore_patterns: null
+    variant: null
+    torch_dtype: float32
+    gated: false
+    license: apache-2.0
+    size_gb: 0.62
+    min_vram_gb: 2
+    pipeline: Owlv2ForObjectDetection
+    base_model_family: null
+    defaults: null
+    tags: [vision, detect, lab]
+    description: "Finds what you name in a picture (faces, eyes, hands, text, anything): region suggestions and Auto fix in the Explorer."
+    homepage: https://huggingface.co/google/owlv2-base-patch16-ensemble
+    verified: false
+    notes: "Apache-2.0. Size is approximate. Boxes come from a padded square image; GRADIENT maps them back."
+
+  - id: grounding-dino-tiny
+    name: "Grounding DINO Tiny (open-vocabulary detector)"
+    type: vision
+    family: grounding-dino
+    source: huggingface
+    repo_id: IDEA-Research/grounding-dino-tiny
+    revision: main
+    files: null
+    allow_patterns: ["*.json", "*.safetensors", "*.txt"]
+    ignore_patterns: null
+    variant: null
+    torch_dtype: float32
+    gated: false
+    license: apache-2.0
+    size_gb: 0.69
+    min_vram_gb: 2
+    pipeline: GroundingDinoForObjectDetection
+    base_model_family: null
+    defaults: null
+    tags: [vision, detect, lab]
+    description: "Open-set detector: finds named things for region suggestions and Auto fix (an alternative to OWLv2)."
+    homepage: https://huggingface.co/IDEA-Research/grounding-dino-tiny
+    verified: false
+    notes: "Apache-2.0. Size is approximate. The OWLv2 path is the tested one; Grounding DINO uses transformers' own post-processing."
+
   - id: smolvlm2-2b
     name: "SmolVLM2 2.2B Instruct"
     type: vision

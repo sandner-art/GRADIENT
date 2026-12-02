@@ -235,6 +235,16 @@ def _openai(url, model, prompt, image, temperature, max_tokens) -> str:
 _local: dict[str, tuple[Any, Any]] = {}
 
 
+def unload_local() -> list[str]:
+    from gradient.core.resource_manager import resource_manager
+
+    names = list(_local)
+    for name in names:
+        _local.pop(name, None)
+        resource_manager.release(f"vision:{name}")
+    return names
+
+
 def load_local(name: str):
     """(processor, model) of an installed vision-language model."""
     if name in _local:

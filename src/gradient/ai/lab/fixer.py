@@ -37,12 +37,18 @@ from .explorer import (
     laplacian_energy,
     mask_array,
     pixel_mask,
+    seam_score,
     trajectory_from_image,
 )
 from .imaging import to_b64
 from .models import (
     ExploreBase,
     ExploreOp,
+    FixAutoRegion,
+    FixAutoRegionResult,
+    FixAutoRequest,
+    FixAutoResponse,
+    FixCandidate,
     FixCanvasRequest,
     FixCanvasResponse,
     FixPasteRequest,
@@ -295,6 +301,136 @@ def upscale(request: FixUpscaleRequest) -> FixUpscaleResponse:
         height=height,
         tiles=len(positions),
         step=k,
+        seed=req.seed,
+        parameters=params,
+        performance_ms=(time.time() - started) * 1000,
+    )
+
+
+# --------------------------------------------------------------------------- auto fix
+def fix_score(detail: float, identity: float, seam: float | None) -> float:
+    """How good a fixed region is: more fine detail (log2 of the detail ratio, capped), the
+    broad look kept (identity: mean change of the blurred region, 0–255), no visible seam.
+    The same formula ranks branches in the Explorer."""
+    gain = math.log2(min(max(detail, 0.5), 3.0))
+    drift = identity / 20  # ~20 levels of broad change cost as much as doubling the detail
+    edge = max(0.0, (seam or 1.0) - 1.3)
+    return round(gain - drift - edge, 4)
+
+
+def score_candidate(new: Image.Image, old: Image.Image, region: np.ndarray) -> FixCandidate:
+    inside = region > 0.5
+    a, b = np.asarray(new, np.float32), np.asarray(old, np.float32)
+    radius = max(2, min(new.size) // 32)
+    blur = lambda x: np.stack([_box_blur(x[..., c], radius) for c in range(3)], -1)  # noqa: E731
+    identity = float(np.abs(blur(a) - blur(b))[inside].mean()) if inside.any() else 0.0
+    detail = detail_ratio(laplacian_energy(new, region), laplacian_energy(old, region))
+    seam = seam_score(new, region)
+    return FixCandidate(
+        score=fix_score(detail, identity, seam),
+        detail=round(detail, 3),
+        identity=round(identity, 2),
+        seam=round(seam, 3) if seam is not None else None,
+    )
+
+
+def auto_fix(request: FixAutoRequest) -> FixAutoResponse:
+    """Fix each region: zoom in, branch candidates with the structure kept, keep the best
+    (fix_score), paste it back; the next region works on the result."""
+    from .detect import FIX_PROMPTS, detect
+    from .models import DetectRequest
+
+    started = time.time()
+    req, _ = _effective_request(ExploreBase(base_request=request.base_request))
+    image_b64 = request.image_base64
+    detector = None
+    regions = list(request.regions)
+    if not regions:
+        found = detect(
+            DetectRequest(
+                image_base64=image_b64,
+                targets=request.find,
+                detector=request.detector,
+                threshold=request.threshold,
+                max_regions=request.max_regions,
+            )
+        )
+        detector = found.detector
+        regions = [
+            FixAutoRegion(mask_base64=r.mask_base64 or "", label=r.label) for r in found.regions
+        ]
+        if not regions:
+            raise ValueError(f"The detector found none of: {', '.join(request.find)}")
+    size = max(req.width, req.height)
+    results: list[FixAutoRegionResult] = []
+    for i, region in enumerate(regions[: request.max_regions]):
+        check_cancelled()
+        report_progress(
+            item=i + 1, items=len(regions), phase=f"region {i + 1}: {region.label or 'marked'}"
+        )
+        z = zoom(
+            FixZoomRequest(
+                image_base64=image_b64,
+                mask_base64=region.mask_base64,
+                context=request.context,
+                size=size,
+            )
+        )
+        extra = region.prompt or FIX_PROMPTS.get(region.label or "", "")
+        prompt = f"{extra}, {req.prompt}" if extra else req.prompt
+        treq = req.model_copy(update={"width": z.width, "height": z.height, "prompt": prompt})
+        t = trajectory_from_image(treq, z.image_base64)
+        k = min(t.steps - 1, max(0, round(t.steps * request.step_fraction)))
+        seeds = [(req.seed + 1000 * (i + 1) + j) % 2**32 for j in range(request.candidates)]
+        ops = [
+            ExploreOp(
+                step=k, mask_base64=z.mask_base64, kind="seed", seed=s, lock_low=request.lock_low
+            )
+            for s in seeds
+        ]
+        branches = _branch(t, ops)
+        crop = _image(z.image_base64)
+        region_mask = mask_array(z.mask_base64, crop.width, crop.height)
+        scored = [score_candidate(b.image, crop, region_mask) for b in branches]
+        best = max(range(len(scored)), key=lambda j: scored[j].score)
+        scored[best].image_base64 = to_b64(
+            branches[best].image.resize((128, 128 * crop.height // crop.width))
+        )
+        pasted = paste(
+            FixPasteRequest(
+                image_base64=image_b64,
+                patch_base64=to_b64(branches[best].image),
+                box=z.box,
+                mask_base64=region.mask_base64,
+                label=region.label,
+            )
+        )
+        image_b64 = pasted.image_base64
+        results.append(
+            FixAutoRegionResult(
+                label=region.label, box=z.box, factor=z.factor, chosen=best, candidates=scored
+            )
+        )
+    final = _image(image_b64)
+    params = {
+        **req.model_dump(mode="json"),
+        "width": final.width,
+        "height": final.height,
+        "explore_picture": True,
+        "fix_auto": {
+            "regions": [{"label": r.label, "box": r.box, "chosen": r.chosen} for r in results],
+            "candidates": request.candidates,
+            "step_fraction": request.step_fraction,
+            "lock_low": request.lock_low,
+            "detector": detector,
+        },
+    }
+    return FixAutoResponse(
+        image_base64=image_b64,
+        width=final.width,
+        height=final.height,
+        regions=results,
+        detector=detector,
         seed=req.seed,
         parameters=params,
         performance_ms=(time.time() - started) * 1000,

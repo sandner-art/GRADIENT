@@ -225,3 +225,62 @@ def tiny_da3(workspace):
         save_file(state, str(target / "model.safetensors"))
         (target / "config.json").write_text(json.dumps({"model_name": "da3-small"}))
     return "zz-da3-small"
+
+
+@pytest.fixture(scope="session")
+def tiny_detector(workspace):
+    """A tiny random OWLv2 (zero-shot detector) with a byte-level tokenizer, in models/vision."""
+    import json
+
+    import torch
+    from transformers import (
+        CLIPTokenizer,
+        Owlv2Config,
+        Owlv2ForObjectDetection,
+        Owlv2ImageProcessor,
+        Owlv2Processor,
+    )
+    from transformers.convert_slow_tokenizer import bytes_to_unicode
+
+    target = workspace / "models" / "vision" / "owl-tiny"
+    if not (target / "config.json").is_file():
+        target.mkdir(parents=True, exist_ok=True)
+        chars = list(bytes_to_unicode().values())
+        vocab = {c: i for i, c in enumerate(chars)}
+        for c in chars:
+            vocab[c + "</w>"] = len(vocab)
+        vocab["<|startoftext|>"] = len(vocab)
+        vocab["<|endoftext|>"] = len(vocab)
+        (target / "vocab.json").write_text(json.dumps(vocab))
+        (target / "merges.txt").write_text("#version: 0.2\n")
+        tokenizer = CLIPTokenizer(
+            str(target / "vocab.json"), str(target / "merges.txt"), pad_token="!"
+        )
+        torch.manual_seed(0)
+        config = Owlv2Config(
+            text_config={
+                "vocab_size": len(vocab),
+                "hidden_size": 32,
+                "intermediate_size": 64,
+                "num_hidden_layers": 2,
+                "num_attention_heads": 2,
+                "max_position_embeddings": 16,
+                "bos_token_id": vocab["<|startoftext|>"],
+                "eos_token_id": vocab["<|endoftext|>"],
+            },
+            vision_config={
+                "hidden_size": 32,
+                "intermediate_size": 64,
+                "num_hidden_layers": 2,
+                "num_attention_heads": 2,
+                "image_size": 64,
+                "patch_size": 16,
+            },
+            projection_dim=32,
+        )
+        Owlv2ForObjectDetection(config).eval().save_pretrained(target)
+        Owlv2Processor(
+            image_processor=Owlv2ImageProcessor(size={"height": 64, "width": 64}),
+            tokenizer=tokenizer,
+        ).save_pretrained(target)
+    return "owl-tiny"

@@ -2,6 +2,7 @@
 <!-- Everyday rendering (text-to-image and image-to-image). Queues jobs instead of waiting,
      so you can keep changing settings and queue more while the GPU works. -->
 <script lang="ts">
+	import SizeChips from '../shared/SizeChips.svelte';
 	import DescribeButton from '../shared/DescribeButton.svelte';
 	import { onMount } from 'svelte';
 	import type { Writable } from 'svelte/store';
@@ -61,15 +62,6 @@
 	);
 	const jobsToQueue = $derived((perLine && prompts.length > 1 ? prompts.length : 1) * batchCount);
 	const imagesToQueue = $derived(jobsToQueue * (Number($store.num_outputs) || 1));
-	const SIZES: [number, number][] = [
-		[512, 512],
-		[768, 768],
-		[1024, 1024],
-		[832, 1216],
-		[1216, 832],
-		[896, 1152],
-		[1152, 896]
-	];
 
 	onMount(async () => {
 		const [m, s, l] = await Promise.all([
@@ -602,16 +594,12 @@
 						value={$store.height}
 						oninput={(e) => set('height', Number(e.currentTarget.value))}
 					/>
-					<div class="flex flex-wrap gap-1">
-						{#each SIZES as [w, h] (`${w}x${h}`)}
-							<button
-								type="button"
-								class="rounded border border-gray-300 px-1.5 py-0.5 text-xs hover:bg-gray-100 dark:border-gray-600 dark:hover:bg-gray-700"
-								class:ring-2={$store.width === w && $store.height === h}
-								onclick={() => store.update((v) => ({ ...v, width: w, height: h }))}>{w}×{h}</button
-							>
-						{/each}
-					</div>
+					<SizeChips
+						modelId={$store.model_id}
+						width={$store.width ?? 512}
+						height={$store.height ?? 512}
+						onpick={(w, h) => store.update((v) => ({ ...v, width: w, height: h }))}
+					/>
 				</div>
 				<label class="mt-2 flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300"
 					>Tiling

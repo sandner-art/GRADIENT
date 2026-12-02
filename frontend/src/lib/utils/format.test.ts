@@ -34,7 +34,10 @@ describe('durations', () => {
 describe('plainSchedulerName', () => {
 	it('accepts only class names', () => {
 		expect(plainSchedulerName('LCMScheduler')).toBe('LCMScheduler');
-		expect(plainSchedulerName('EulerDiscreteScheduler(timestep_spacing=trailing)')).toBeNull();
+		expect(plainSchedulerName('EulerDiscreteScheduler(timestep_spacing=trailing)')).toBe(
+			'EulerDiscreteScheduler(timestep_spacing=trailing)'
+		);
+		expect(plainSchedulerName('Euler; drop')).toBeNull();
 		expect(plainSchedulerName(null)).toBeNull();
 	});
 });

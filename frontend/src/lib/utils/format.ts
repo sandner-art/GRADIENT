@@ -32,7 +32,11 @@ export function etaSeconds(total?: number | null, done?: number, speed?: number)
 
 /** A scheduler default like "EulerDiscreteScheduler(timestep_spacing=trailing)" is only usable if it is a plain class name. */
 export function plainSchedulerName(value?: string | null): string | null {
-	return value && /^[A-Za-z0-9_]+$/.test(value) ? value : null;
+	// a class name, optionally with options as model cards give them:
+	// EulerDiscreteScheduler(timestep_spacing=trailing)
+	return value && /^[A-Za-z0-9_]+(\(\s*\w+\s*=\s*\w+\s*(,\s*\w+\s*=\s*\w+\s*)*\))?$/.test(value)
+		? value
+		: null;
 }
 
 /** Readable message for an error thrown by apiClient (FastAPI detail string or validation list). */

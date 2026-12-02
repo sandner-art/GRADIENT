@@ -695,7 +695,7 @@ class FixZoomRequest(BaseModel):
     )
     size: int = Field(
         default=1024,
-        ge=128,
+        ge=64,
         le=2048,
         description="Longer side of the zoomed crop: the model's size",
     )
@@ -820,5 +820,90 @@ class RefocusResponse(BaseModel):
     )
     sharpness: float
     note: str | None = None
+    parameters: dict
+    performance_ms: float
+
+
+# --------------------------------------------------------------------------- detect, auto fix
+class DetectRequest(BaseModel):
+    image_base64: str
+    targets: list[str] = Field(
+        default_factory=lambda: ["faces", "eyes", "hands"],
+        min_length=1,
+        max_length=12,
+        description="faces, eyes, hands, text, or any phrase ('a cat', 'a watch')",
+    )
+    detector: str | None = Field(
+        default=None, description="An installed detector (default: the first)"
+    )
+    threshold: float = Field(default=0.2, ge=0, le=1)
+    overlap: float = Field(default=0.4, gt=0, le=1, description="Boxes overlapping more are one")
+    max_regions: int = Field(default=8, ge=1, le=32)
+    min_size: int = Field(default=12, ge=1, description="Smaller boxes are dropped (px)")
+    grow: float = Field(default=0.15, ge=0, le=1, description="The region around a box, × its size")
+
+
+class DetectedRegion(BaseModel):
+    label: str
+    score: float
+    box: list[float] = Field(..., description="x0, y0, x1, y1 in the image")
+    phrase: str | None = None
+    mask_base64: str | None = Field(default=None, description="The region (rectangle, PNG)")
+
+
+class DetectResponse(BaseModel):
+    regions: list[DetectedRegion]
+    detector: str
+    width: int
+    height: int
+
+
+class FixAutoRegion(BaseModel):
+    mask_base64: str
+    label: str | None = None
+    prompt: str | None = Field(default=None, description="Asked for in the region first")
+
+
+class FixAutoRequest(BaseModel):
+    base_request: Text2ImageRequest = Field(..., description="Model, prompt, steps, sampler, seed")
+    image_base64: str
+    regions: list[FixAutoRegion] = Field(
+        default_factory=list, description="What to fix; empty: what the detector finds"
+    )
+    find: list[str] = Field(default_factory=lambda: ["faces", "eyes", "hands"])
+    detector: str | None = None
+    threshold: float = Field(default=0.2, ge=0, le=1)
+    candidates: int = Field(default=4, ge=1, le=12)
+    step_fraction: float = Field(default=0.45, ge=0, le=0.95, description="Branch from here")
+    lock_low: int | None = Field(default=4, ge=2, le=16)
+    context: float = Field(default=0.5, ge=0, le=2)
+    max_regions: int = Field(default=6, ge=1, le=16)
+
+
+class FixCandidate(BaseModel):
+    score: float
+    detail: float
+    identity: float = Field(
+        ..., description="Mean broad change in the region, 0–255 (lower keeps it)"
+    )
+    seam: float | None = None
+    image_base64: str | None = Field(default=None, description="Small preview (the chosen one)")
+
+
+class FixAutoRegionResult(BaseModel):
+    label: str | None
+    box: list[int]
+    factor: float
+    chosen: int
+    candidates: list[FixCandidate]
+
+
+class FixAutoResponse(BaseModel):
+    image_base64: str
+    width: int
+    height: int
+    regions: list[FixAutoRegionResult]
+    detector: str | None = None
+    seed: int
     parameters: dict
     performance_ms: float

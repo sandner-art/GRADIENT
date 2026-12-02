@@ -1,0 +1,96 @@
+# Recommended render sizes per model family: the sizes a family was trained on (its
+# "buckets"), shown as coloured chips by "Recommended" in the render forms and the Lab.
+# Edit freely: [width, height] pairs; GRADIENT reads this file when the UI asks
+# (GET /api/v1/system/resolutions), so a reload shows changes without a restart.
+# A family's `like` reuses another family's sizes. Names are GRADIENT's family ids
+# (the Models tab shows them); single-file checkpoints without a known family are
+# matched by name with `match` patterns (case-insensitive regular expressions).
+
+families:
+  sd15:
+    label: "SD 1.x"
+    sizes: [[512, 512], [512, 768], [768, 512], [576, 768], [768, 576], [640, 640]]
+    note: "Trained at 512×512; fine-tunes usually also take 512×768 and 768×512."
+  sd2:
+    label: "SD 2.x (768)"
+    sizes: [[768, 768], [640, 896], [896, 640]]
+  sdxl:
+    label: "SDXL, Pony, Illustrious"
+    sizes:
+      - [1024, 1024]
+      - [896, 1152]
+      - [1152, 896]
+      - [832, 1216]
+      - [1216, 832]
+      - [768, 1344]
+      - [1344, 768]
+      - [640, 1536]
+      - [1536, 640]
+    note: "SDXL's training buckets, about one megapixel."
+  sd3:
+    label: "SD 3 / 3.5"
+    like: sdxl
+    note: "About one megapixel, multiples of 64."
+  flux1:
+    label: "FLUX.1"
+    sizes:
+      - [1024, 1024]
+      - [896, 1152]
+      - [1152, 896]
+      - [832, 1216]
+      - [1216, 832]
+      - [768, 1344]
+      - [1344, 768]
+      - [1440, 1440]
+    note: "0.25 to 2 megapixels work; multiples of 16."
+  flux2:
+    like: flux1
+    label: "FLUX.2"
+  flux3:
+    like: flux1
+    label: "FLUX.3"
+  chroma:
+    like: flux1
+    label: "Chroma"
+  krea2:
+    like: flux1
+    label: "Krea 2"
+  z-image:
+    like: flux1
+    label: "Z-Image"
+  qwen-image:
+    label: "Qwen-Image"
+    sizes:
+      - [1328, 1328]
+      - [1664, 928]
+      - [928, 1664]
+      - [1472, 1136]
+      - [1136, 1472]
+      - [1584, 1056]
+      - [1056, 1584]
+    note: "The aspect-ratio table from the Qwen-Image model card (its 1140 is 1136 here: sizes are multiples of 16, as the pipeline rounds them)."
+  sana:
+    label: "Sana"
+    sizes: [[1024, 1024], [896, 1152], [1152, 896], [832, 1216], [1216, 832]]
+  pixart:
+    like: sana
+    label: "PixArt"
+  kolors:
+    like: sdxl
+    label: "Kolors"
+  hidream:
+    like: sdxl
+    label: "HiDream"
+
+# single-file checkpoints with no known family, matched by file name (first match wins)
+match:
+  - pattern: "xl|pony|illustrious|noob|animagine|juggernaut"
+    family: sdxl
+  - pattern: "sd3|sd_3|sd-3"
+    family: sd3
+  - pattern: "flux"
+    family: flux1
+  - pattern: "sd2|v2-|768-v"
+    family: sd2
+  - pattern: "."
+    family: sd15

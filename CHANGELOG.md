@@ -33,6 +33,14 @@
 - **A prompt for the new part** of a pan or zoom out, out of the box: the surroundings (with *duplicate, second person, extra head…* added to the negative prompt), or a vision model's description of what surrounds the subject (Describe's new *scene* style), or the picture's own.
 - **Save** every image the Explorer shows: the current image and each branch in the viewer too.
 
+### Auto fix: region suggestions and ranked candidates
+- **Find** (Explorer → *4 · Zoom in*): an open-vocabulary detector finds faces, eyes, hands, text or anything you name (*a cat, a logo*); found regions are listed with their score, a click marks one. Detectors: **OWLv2 Base** and **Grounding DINO Tiny** (Apache-2.0), new in Models → Vision; setting `lab.detector_model`.
+- **Auto fix**: each found (or the marked) region is zoomed in, 2–8 candidates are branched with the structure kept, and the best is pasted back: ranked by new detail, how much of the look is kept, and the seam. The result is explored as the picture; the report says which candidate won and why.
+- Branches with a region show **★ best**: the one Auto fix would choose.
+
+### Sizes
+- **512×768** among the size presets, and **★ Recommended for …**: the sizes the model's family was trained for, shown in green beside the presets (a note when the current size isn't one of them). The list is `config/resolutions.yaml`, easy to extend: families, aliases (`like`), and name patterns for checkpoints with no family.
+
 ### Maps
 - **Lights wrap** for every set (as the texture, left ↔ right, top ↔ bottom, both, off): lamps near one edge light the opposite one, so the relit image tiles.
 
@@ -50,6 +58,7 @@
 - New dependencies for Depth Anything 3: `einops`, `omegaconf`, `addict` (small, pure Python).
 
 ### API
+- `POST /lab/fix/detect`, `POST /lab/fix/auto`, `GET /lab/detectors`, `GET /system/resolutions`.
 - `POST /lab/fix/zoom`, `/lab/fix/paste`, `/lab/fix/upscale`, `/lab/fix/canvas`, `/lab/fix/refocus` and `GET /lab/depth-models`; branches report `sharpness` and `seam`, and take `guidance_inside` / `guidance_outside`. Lab runs no longer store their input pictures in the run's settings.
 
 ## 0.11.0 (2026-12-02)

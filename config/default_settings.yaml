@@ -83,6 +83,8 @@ lab:
   explore_batch: 4
   # Refocus: depth model (name in models/vision: Depth Anything 3 or V2). null = the first installed.
   depth_model: null
+  # Region suggestions and Auto fix: detector (models/vision: OWLv2, Grounding DINO). null = the first.
+  detector_model: null
 
 downloads:
   catalog_file: "./config/model_catalog.yaml"

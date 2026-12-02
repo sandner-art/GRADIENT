@@ -1,6 +1,7 @@
 <!-- frontend/src/lib/components/lab/LabBaseSettings.svelte -->
 <!-- Model, prompt and sampling settings shared by all Lab tools. -->
 <script lang="ts">
+	import SizeChips from '../shared/SizeChips.svelte';
 	import QuantizationSelect from '#lib/components/shared/QuantizationSelect.svelte';
 	import { onMount } from 'svelte';
 	import { get } from '#lib/apiClient.js';
@@ -77,6 +78,15 @@
 			></textarea>
 		</div>
 
+		<SizeChips
+			modelId={b.model_id}
+			width={b.width}
+			height={b.height}
+			onpick={(w, h) => {
+				b.width = w;
+				b.height = h;
+			}}
+		/>
 		<div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
 			<div>
 				<label for="lab_w" class={ui.label}>Width</label>

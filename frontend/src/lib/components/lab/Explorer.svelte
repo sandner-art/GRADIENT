@@ -12,6 +12,7 @@
 	import SettlingChart from './SettlingChart.svelte';
 	import { get, post } from '#lib/apiClient.js';
 	import {
+		autoFix,
 		backTo,
 		cameraMove,
 		type CameraMove,
@@ -19,6 +20,8 @@
 		continueFrom,
 		explore,
 		exploreUpscaled,
+		findRegions,
+		fixScore,
 		loadImage,
 		measure,
 		openSession,
@@ -62,6 +65,13 @@
 	/** keep the region's coarse structure (latent pixels per block; 0 = off) */
 	let lockLow = $state(0);
 	let zoomContext = $state(0.5);
+	/** region suggestions: what to look for, and how many candidates Auto fix tries per region */
+	const FIND_TARGETS = ['faces', 'eyes', 'hands', 'text'];
+	let findTargets = $state<string[]>(['faces', 'hands']);
+	let findCustom = $state('');
+	let fixCandidates = $state(4);
+	/** indices of the found regions Auto fix should take (all by default) */
+	let fixPicked = $state<number[]>([]);
 	let panAmount = $state(0.25);
 	/** spatial guidance (null = the render's own CFG) */
 	let guidanceIn = $state<number | null>(null);
@@ -378,6 +388,40 @@
 	const maxChange = $derived(
 		Math.max(1e-9, ...(explore.branches?.branches.map((b) => b.change ?? 0) ?? [0]))
 	);
+	/** the branch Auto fix would choose: more detail, the look kept, no seam (needs 2+ scored) */
+	const bestBranch = $derived.by(() => {
+		const scores = (explore.branches?.branches ?? []).map((b) => fixScore(b, maxChange));
+		if (scores.filter((v) => v !== null).length < 2) return -1;
+		let best = -1;
+		scores.forEach((v, i) => {
+			if (v !== null && (best < 0 || v > (scores[best] ?? -Infinity))) best = i;
+		});
+		return best;
+	});
+	const findList = () => [
+		...findTargets,
+		...findCustom
+			.split(',')
+			.map((t) => t.trim())
+			.filter(Boolean)
+	];
+	const toggleTarget = (t: string) =>
+		(findTargets = findTargets.includes(t)
+			? findTargets.filter((x) => x !== t)
+			: [...findTargets, t]);
+	const pickedCount = $derived(
+		fixPicked.filter((i) => i < (explore.found?.regions.length ?? 0)).length
+	);
+	async function find() {
+		await findRegions(findList());
+		fixPicked = explore.found?.regions.map((_, i) => i) ?? [];
+	}
+	function fixFound() {
+		const regions = (explore.found?.regions ?? [])
+			.filter((r, i) => fixPicked.includes(i) && r.mask_base64)
+			.map((r) => ({ mask: r.mask_base64 as string, label: r.label }));
+		return autoFix({ candidates: fixCandidates, regions: regions.length ? regions : undefined });
+	}
 
 	// the Explorer's own settings stay across restarts (its place is kept with the session)
 	// svelte-ignore state_referenced_locally
@@ -393,6 +437,9 @@
 			loraWeights,
 			lockLow,
 			zoomContext,
+			findTargets,
+			findCustom,
+			fixCandidates,
 			panAmount,
 			moveStart,
 			movePrompt,
@@ -417,6 +464,10 @@
 			num('mixWeight', (n) => (mixWeight = n));
 			num('lockLow', (n) => (lockLow = n));
 			num('zoomContext', (n) => (zoomContext = n));
+			num('fixCandidates', (n) => (fixCandidates = n));
+			if (Array.isArray(s.findTargets))
+				findTargets = s.findTargets.filter((t): t is string => typeof t === 'string');
+			if (typeof s.findCustom === 'string') findCustom = s.findCustom;
 			num('panAmount', (n) => (panAmount = n));
 			num('upscaleFactor', (n) => (upscaleFactor = n));
 			num('upscaleDetail', (n) => (upscaleDetail = n));
@@ -999,6 +1050,13 @@
 								</button>
 								<div class="mt-1 flex items-center gap-1 text-xs">
 									<span class="flex-1 truncate font-medium" title={b.label}>{b.label}</span>
+									{#if i === bestBranch}
+										<span
+											class="rounded bg-emerald-100 px-1 text-[11px] font-medium text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"
+											title="Auto fix would choose it: the most new detail with the look kept and no seam"
+											>★ best</span
+										>
+									{/if}
 									{#if b.change !== null}
 										<span
 											class="h-1.5 w-10 rounded bg-gray-100 dark:bg-gray-700"
@@ -1100,6 +1158,101 @@
 						title={explore.mask ? '' : 'Mark the region first'}
 						onclick={() => zoomIn(zoomContext)}>Zoom into the region</button
 					>
+				</div>
+				<div class="space-y-2 border-t border-gray-200 pt-3 dark:border-gray-700">
+					<p class={ui.help}>
+						<b>Find</b> asks a detector (OWLv2 or Grounding DINO, under Models → Vision) where the
+						faces, eyes, hands or text are. Click a found region to mark it, or let
+						<b>Auto fix</b> do each: zoom in, branch {fixCandidates} candidates that keep the structure,
+						paste back the best (more detail, the look kept, no seam). With nothing found it fixes the
+						marked region.
+					</p>
+					<div class="flex flex-wrap items-center gap-1.5 text-xs">
+						{#each FIND_TARGETS as t (t)}
+							<button
+								type="button"
+								class="rounded-full border px-2 py-0.5 {findTargets.includes(t)
+									? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300'
+									: 'border-gray-300 text-gray-600 dark:border-gray-600 dark:text-gray-400'}"
+								aria-pressed={findTargets.includes(t)}
+								onclick={() => toggleTarget(t)}>{t}</button
+							>
+						{/each}
+						<input
+							class={ui.sized(ui.smallInput, 'w-44')}
+							placeholder="or name it: a cat, a logo"
+							bind:value={findCustom}
+						/>
+						<button
+							type="button"
+							class={ui.secondaryButton}
+							disabled={busy || !findList().length}
+							onclick={find}>Find</button
+						>
+					</div>
+					{#if explore.found?.regions.length}
+						<div class="flex flex-wrap gap-1.5 text-xs">
+							{#each explore.found.regions as r, i (i)}
+								<span
+									class="inline-flex items-center gap-1 rounded border border-gray-200 px-1.5 py-0.5 dark:border-gray-700"
+								>
+									<input
+										type="checkbox"
+										aria-label="Fix {r.label} {i + 1}"
+										checked={fixPicked.includes(i)}
+										onchange={(e) =>
+											(fixPicked = e.currentTarget.checked
+												? [...fixPicked, i]
+												: fixPicked.filter((x) => x !== i))}
+									/>
+									<button
+										type="button"
+										class="hover:underline"
+										title="Mark it (box {r.box.join(', ')})"
+										onclick={() => (explore.mask = r.mask_base64)}
+										>{r.label} {Math.round(r.score * 100)}%</button
+									>
+								</span>
+							{/each}
+							<span class="text-gray-500">by {explore.found.detector}</span>
+						</div>
+					{/if}
+					<div class="flex flex-wrap items-end gap-3">
+						<label class="text-xs"
+							>Candidates
+							<select class={ui.sized(ui.smallInput, 'w-20')} bind:value={fixCandidates}>
+								<option value={2}>2</option>
+								<option value={4}>4</option>
+								<option value={6}>6</option>
+								<option value={8}>8</option>
+							</select>
+						</label>
+						<button
+							type="button"
+							class={ui.primaryButton}
+							disabled={busy || (!explore.mask && !pickedCount)}
+							title={explore.mask || pickedCount ? '' : 'Find regions or mark one first'}
+							onclick={fixFound}>Auto fix</button
+						>
+					</div>
+					{#if explore.autofix}
+						{@const a = explore.autofix}
+						<ul class="space-y-0.5 text-xs text-gray-600 dark:text-gray-400">
+							{#each a.regions as r, i (i)}
+								{@const c = r.candidates[r.chosen]}
+								<li>
+									{r.label ?? 'region'} ({r.box[2] - r.box[0]}×{r.box[3] - r.box[1]} px, zoomed ×{r.factor.toFixed(
+										1
+									)}): candidate {r.chosen + 1} of {r.candidates.length} · {sharpText(c?.detail)} · change
+									{c?.identity.toFixed(1)} · seam {c?.seam?.toFixed(1) ?? '–'}
+								</li>
+							{/each}
+							<li>
+								Now explored as the picture · {(a.performance_ms / 1000).toFixed(1)} s · branch it again
+								or Back to compare
+							</li>
+						</ul>
+					{/if}
 				</div>
 				<div class="border-t border-gray-200 pt-3 dark:border-gray-700">
 					<p class={ui.help}>
