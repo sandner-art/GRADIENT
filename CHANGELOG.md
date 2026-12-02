@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 (2026-12-02)
+
+FLUX.3, analysis maps, experiments with scripts and profiles, linked noise, settings from any image.
 
 ### Lab maps
 - **Maps** (a new Lab tool) for the Lab's base settings; every map can be saved with ↓ Save and carries its settings and how to read it:
