@@ -3,9 +3,15 @@
      network, roughness, metallic and the engine packs. A lit preview moves the light with the
      pointer; the set downloads as a ZIP that Unity, HDRP, glTF and Unreal can use. -->
 <script lang="ts">
-	import { imageUrl } from '#lib/gallery/api.js';
+	import { getOutput, imageUrl } from '#lib/gallery/api.js';
+	import { canvasPng, downloadBlob } from '#lib/labFiles.js';
 	import {
-		lightFromPointer,
+		defaultRelight,
+		hexToRgb,
+		relight,
+		rgbToHex,
+		type Light,
+		type RelightOptions,
 		downloadNet,
 		makeMaps,
 		mapFileUrl,
@@ -14,12 +20,11 @@
 		missingNets,
 		pbrModels,
 		seamlessLabel,
-		shade,
 		type MapSet,
 		type PbrModels,
 		type Seamless
 	} from '#lib/pbr.js';
-	import { notify } from '#lib/stores/ui.svelte.js';
+	import { notify, useAsInitImage } from '#lib/stores/ui.svelte.js';
 	import { apiErrorMessage } from '#lib/utils/format.js';
 
 	let { id }: { id: number | null } = $props();
@@ -36,7 +41,70 @@
 	let sets = $state<Record<number, MapSet>>({});
 	let view = $state('lit'); // 'lit' or a map kind
 	let litBase = $state<'albedo' | 'picture'>('albedo');
-	let elevation = $state(0.5);
+	let opts = $state<RelightOptions>(defaultRelight(false));
+	let selected = $state(0); // the light the pointer moves
+	let exporting = $state(false);
+	const MAX_LIGHTS = 4;
+	const LAMP_COLORS: [number, number, number][] = [
+		[1, 0.72, 0.45],
+		[0.45, 0.65, 1],
+		[1, 0.35, 0.55]
+	];
+
+	/** the picture holds its own light: no AO and less gain by default (as before) */
+	function setBase(base: 'albedo' | 'picture') {
+		const before = defaultRelight(litBase === 'picture');
+		const after = defaultRelight(base === 'picture');
+		if (opts.aoStrength === before.aoStrength) opts.aoStrength = after.aoStrength;
+		if (opts.exposure === before.exposure) opts.exposure = after.exposure;
+		litBase = base;
+	}
+
+	function addLight() {
+		if (opts.lights.length >= MAX_LIGHTS) return;
+		const color = LAMP_COLORS[(opts.lights.length - 1) % LAMP_COLORS.length];
+		opts.lights = [
+			...opts.lights,
+			{ kind: 'lamp', x: 0.75, y: 0.35, height: 0.6, color, intensity: 0.8 }
+		];
+		selected = opts.lights.length - 1;
+	}
+
+	function removeLight(i: number) {
+		if (opts.lights.length <= 1) return;
+		opts.lights = opts.lights.filter((_, k) => k !== i);
+		selected = Math.min(selected, opts.lights.length - 1);
+	}
+
+	const PRESETS: { name: string; make: () => Light[] }[] = [
+		{ name: 'One sun (default)', make: () => defaultRelight(false).lights },
+		{
+			name: 'Warm key, cool rim',
+			make: () => [
+				{ kind: 'sun', x: 0.25, y: 0.3, height: 0.6, color: [1, 0.85, 0.65], intensity: 0.75 },
+				{ kind: 'lamp', x: 0.95, y: 0.2, height: 0.25, color: [0.45, 0.65, 1], intensity: 0.9 }
+			]
+		},
+		{
+			name: 'Three-point',
+			make: () => [
+				{ kind: 'sun', x: 0.25, y: 0.25, height: 0.7, color: [1, 0.95, 0.9], intensity: 0.7 },
+				{ kind: 'sun', x: 0.8, y: 0.45, height: 0.9, color: [0.85, 0.9, 1], intensity: 0.3 },
+				{ kind: 'lamp', x: 0.5, y: 0.02, height: 0.2, color: [1, 1, 1], intensity: 0.7 }
+			]
+		},
+		{
+			name: 'Top light',
+			make: () => [{ kind: 'sun', x: 0.5, y: 0.0, height: 1.2, color: [1, 1, 1], intensity: 0.8 }]
+		},
+		{
+			name: 'Red and blue gels',
+			make: () => [
+				{ kind: 'lamp', x: 0.05, y: 0.4, height: 0.35, color: [1, 0.15, 0.2], intensity: 1 },
+				{ kind: 'lamp', x: 0.95, y: 0.4, height: 0.35, color: [0.15, 0.35, 1], intensity: 1 }
+			]
+		}
+	];
 
 	const set = $derived(id === null ? null : (sets[id] ?? null));
 	const shownMap = $derived(set && view !== 'lit' ? mapOf(set, view) : undefined);
@@ -91,8 +159,9 @@
 		color: Uint8ClampedArray;
 		normal: Uint8ClampedArray;
 		ao: Uint8ClampedArray | null;
+		roughness: Uint8ClampedArray | null;
+		metallic: Uint8ClampedArray | null;
 	} | null>(null);
-	let light: [number, number, number] = [-0.4, 0.4, 0.82];
 
 	function load(src: string): Promise<HTMLImageElement> {
 		return new Promise((resolve, reject) => {
@@ -113,39 +182,58 @@
 		return ctx.getImageData(0, 0, w, h).data;
 	}
 
+	/** colour (albedo or the picture), normal and the other maps at w × h */
+	async function loadMaps(s: MapSet, base: 'albedo' | 'picture', w: number, h: number) {
+		const normal = mapOf(s, 'normal');
+		const albedo = mapOf(s, 'albedo');
+		if (!normal || !albedo || id === null) return null;
+		const extra = ['ao', 'roughness', 'metallic'].map((k) => mapOf(s, k));
+		const [c, n, ...rest] = await Promise.all([
+			load(base === 'albedo' ? mapFileUrl(s.set_id, albedo.file) : imageUrl(id)),
+			load(mapFileUrl(s.set_id, normal.file)),
+			...extra.map((m) => (m ? load(mapFileUrl(s.set_id, m.file)) : Promise.resolve(null)))
+		]);
+		const [a, r, m] = rest.map((img) => (img ? data(img, w, h) : null));
+		return { w, h, color: data(c, w, h), normal: data(n, w, h), ao: a, roughness: r, metallic: m };
+	}
+
+	// a seamless set stays seamless when relit (lamps repeat across its tiled edges)
+	let tileable = $state(true);
+	$effect(() => {
+		const s = set;
+		opts.tile = s && tileable ? { x: s.seamless.x, y: s.seamless.y } : { x: false, y: false };
+	});
+
 	$effect(() => {
 		pixels = null;
 		const s = set;
 		const base = litBase;
 		if (!s || id === null) return;
-		const normal = mapOf(s, 'normal');
-		const albedo = mapOf(s, 'albedo');
-		if (!normal || !albedo) return;
-		const ao = mapOf(s, 'ao');
 		const scale = Math.min(1, PREVIEW_SIDE / Math.max(s.width, s.height));
 		const w = Math.max(1, Math.round(s.width * scale));
 		const h = Math.max(1, Math.round(s.height * scale));
 		let cancelled = false;
-		Promise.all([
-			load(base === 'albedo' ? mapFileUrl(s.set_id, albedo.file) : imageUrl(id)),
-			load(mapFileUrl(s.set_id, normal.file)),
-			ao ? load(mapFileUrl(s.set_id, ao.file)) : Promise.resolve(null)
-		])
-			.then(([c, n, a]) => {
-				if (cancelled) return;
-				pixels = {
-					w,
-					h,
-					color: data(c, w, h),
-					normal: data(n, w, h),
-					ao: a ? data(a, w, h) : null
-				};
+		loadMaps(s, base, w, h)
+			.then((p) => {
+				if (!cancelled) pixels = p;
 			})
 			.catch((e) => notify(apiErrorMessage(e), 'error'));
 		return () => {
 			cancelled = true;
 		};
 	});
+
+	function shadeInto(p: NonNullable<typeof pixels>, out: Uint8ClampedArray) {
+		relight(
+			p.color,
+			p.normal,
+			{ ao: p.ao, roughness: p.roughness, metallic: p.metallic },
+			out,
+			p.w,
+			p.h,
+			$state.snapshot(opts) as RelightOptions
+		);
+	}
 
 	function draw() {
 		const p = pixels;
@@ -155,32 +243,128 @@
 		const ctx = canvas.getContext('2d');
 		if (!ctx) return;
 		const out = ctx.createImageData(p.w, p.h);
-		// a picture already holds its light, so it gets no AO and less gain
-		const fromPicture = litBase === 'picture';
-		shade(
-			p.color,
-			p.normal,
-			fromPicture ? null : p.ao,
-			out.data,
-			light,
-			0.25,
-			fromPicture ? 1 : 1.2
-		);
+		shadeInto(p, out.data);
 		ctx.putImageData(out, 0, 0);
+		// the lights' handles (preview only)
+		const r = Math.max(5, Math.round(Math.max(p.w, p.h) / 70));
+		opts.lights.forEach((l, i) => {
+			ctx.beginPath();
+			ctx.arc(l.x * p.w, l.y * p.h, i === selected ? r * 1.4 : r, 0, Math.PI * 2);
+			ctx.fillStyle = rgbToHex(l.color);
+			ctx.fill();
+			ctx.lineWidth = 2;
+			ctx.strokeStyle = i === selected ? '#ffffff' : 'rgba(0,0,0,0.6)';
+			ctx.stroke();
+			if (l.kind === 'sun') {
+				ctx.beginPath();
+				ctx.arc(l.x * p.w, l.y * p.h, (i === selected ? r * 1.4 : r) + 3, 0, Math.PI * 2);
+				ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+				ctx.lineWidth = 1;
+				ctx.stroke();
+			}
+		});
 	}
 
 	$effect(() => {
 		void pixels;
 		void canvas;
+		void JSON.stringify(opts); // any change of the lights or the maps' values
+		void selected;
 		draw();
 	});
 
+	/** the pointer as shares of the image (the canvas keeps its aspect inside the box) */
+	function pointerShare(e: PointerEvent): [number, number] | null {
+		if (!canvas || !pixels) return null;
+		const box = canvas.getBoundingClientRect();
+		const k = Math.min(box.width / pixels.w, box.height / pixels.h);
+		const ox = (box.width - pixels.w * k) / 2;
+		const oy = (box.height - pixels.h * k) / 2;
+		const x = (e.clientX - box.left - ox) / (pixels.w * k);
+		const y = (e.clientY - box.top - oy) / (pixels.h * k);
+		return [Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y))];
+	}
+
 	function onPointer(e: PointerEvent) {
-		if (!canvas || !pixels) return;
-		if (e.type === 'pointermove' && e.buttons === 0 && e.pointerType !== 'mouse') return;
-		const r = canvas.getBoundingClientRect();
-		light = lightFromPointer(e.clientX - r.left, e.clientY - r.top, r.width, r.height, elevation);
-		draw();
+		const at = pointerShare(e);
+		if (!at || !pixels) return;
+		const [x, y] = at;
+		if (e.type === 'pointerdown') {
+			// grab the nearest handle, if the pointer is on one
+			const side = Math.max(pixels.w, pixels.h);
+			let best = -1;
+			let dist = 0.035 * side;
+			opts.lights.forEach((l, i) => {
+				const d = Math.hypot((l.x - x) * pixels!.w, (l.y - y) * pixels!.h);
+				if (d < dist) [best, dist] = [i, d];
+			});
+			if (best >= 0) {
+				selected = best;
+				return;
+			}
+		} else if (e.buttons === 0 && (e.pointerType !== 'mouse' || opts.lights.length > 1)) {
+			return; // with several lights, drag them; one light follows the mouse as before
+		}
+		const l = opts.lights[selected];
+		if (l) {
+			l.x = x;
+			l.y = y;
+		}
+	}
+
+	/** The relit image at full size, as a PNG carrying its settings. */
+	async function renderFull(): Promise<Blob | null> {
+		const s = set;
+		if (!s) return null;
+		const p = await loadMaps(s, litBase, s.width, s.height);
+		if (!p) return null;
+		const c = document.createElement('canvas');
+		c.width = p.w;
+		c.height = p.h;
+		const ctx = c.getContext('2d');
+		if (!ctx) return null;
+		const out = ctx.createImageData(p.w, p.h);
+		shadeInto(p, out.data);
+		ctx.putImageData(out, 0, 0);
+		let source: Record<string, unknown> = {};
+		try {
+			source = (await getOutput(id!)).parameters ?? {};
+		} catch {
+			/* settings of the source are a bonus */
+		}
+		return canvasPng(c, {
+			...source,
+			relight: { base: litBase, ...$state.snapshot(opts), maps_set: s.set_id, model: s.model },
+			relit_from: id
+		});
+	}
+
+	async function exportRelit(to: 'i2i' | 'file') {
+		exporting = true;
+		try {
+			const blob = await renderFull();
+			if (!blob) return;
+			if (to === 'file') {
+				downloadBlob(blob, `gradient_relight_${id}.png`);
+				return;
+			}
+			const url = URL.createObjectURL(blob);
+			let params: Record<string, unknown> = {};
+			try {
+				params = (await getOutput(id!)).parameters ?? {};
+			} catch {
+				/* no settings: the form keeps its own */
+			}
+			await useAsInitImage(url, params, {
+				strength: 0.35,
+				note: 'Relit image loaded as the input (strength 0.35: the model keeps the new light and makes it look natural)'
+			});
+			URL.revokeObjectURL(url);
+		} catch (e) {
+			notify(apiErrorMessage(e), 'error');
+		} finally {
+			exporting = false;
+		}
 	}
 
 	function downloadZip(setId: string) {
@@ -306,20 +490,24 @@
 										class:bg-indigo-600={litBase === v}
 										class:text-white={litBase === v}
 										aria-pressed={litBase === v}
-										onclick={() => (litBase = v as 'albedo' | 'picture')}>{label}</button
+										onclick={() => setBase(v as 'albedo' | 'picture')}>{label}</button
 									>
 								{/each}
 							</div>
-							<label class="flex items-center gap-1" title="Height of the light above the surface"
-								>Light <input
-									type="range"
-									min="0.1"
-									max="1.5"
-									step="0.05"
-									bind:value={elevation}
-									class="w-16"
-								/></label
-							>
+							{#if opts.lights[selected]}
+								<label
+									class="flex items-center gap-1"
+									title="Height of the selected light above the surface"
+									>Height <input
+										type="range"
+										min="0.1"
+										max="1.5"
+										step="0.05"
+										bind:value={opts.lights[selected].height}
+										class="w-16"
+									/></label
+								>
+							{/if}
 						</div>
 					{:else if shownMap}
 						<img
@@ -358,6 +546,182 @@
 					{/each}
 				</div>
 			</div>
+			{#if view === 'lit'}
+				<div class="flex flex-wrap items-center gap-x-2 gap-y-1" aria-label="Lights">
+					{#each opts.lights as l, i (i)}
+						<span
+							class="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 {i === selected
+								? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950'
+								: 'border-gray-300 dark:border-gray-600'}"
+						>
+							<button
+								type="button"
+								class="inline-flex items-center gap-1"
+								aria-pressed={i === selected}
+								title="Select: the pointer moves it; drag handles on the preview"
+								onclick={() => (selected = i)}
+							>
+								<span
+									class="h-3 w-3 rounded-full ring-1 ring-gray-400"
+									style:background-color={rgbToHex(l.color)}
+								></span>
+								{l.kind === 'sun' ? 'Sun' : 'Lamp'}
+								{i + 1}
+							</button>
+							{#if opts.lights.length > 1}
+								<button
+									type="button"
+									class="text-gray-500 hover:text-red-600"
+									aria-label="Remove light {i + 1}"
+									onclick={() => removeLight(i)}>✕</button
+								>
+							{/if}
+						</span>
+					{/each}
+					<button
+						type="button"
+						class="rounded-md border border-gray-300 px-2 py-0.5 text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800"
+						disabled={opts.lights.length >= MAX_LIGHTS}
+						onclick={addLight}>+ Light</button
+					>
+					<select
+						class="rounded-md border border-gray-300 bg-white px-1 py-0.5 text-xs dark:border-gray-600 dark:bg-gray-800"
+						aria-label="Light presets"
+						value=""
+						onchange={(e) => {
+							const preset = PRESETS.find((x) => x.name === e.currentTarget.value);
+							e.currentTarget.value = '';
+							if (preset) {
+								opts.lights = preset.make();
+								selected = 0;
+							}
+						}}
+					>
+						<option value="">Presets…</option>
+						{#each PRESETS as pr (pr.name)}<option value={pr.name}>{pr.name}</option>{/each}
+					</select>
+				</div>
+				{#if opts.lights[selected]}
+					{@const l = opts.lights[selected]}
+					<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+						<div class="inline-flex rounded-md" role="group" aria-label="Light kind">
+							{#each [['sun', 'Sun'], ['lamp', 'Lamp']] as [k, label], i (k)}
+								<button
+									type="button"
+									class="border border-gray-300 px-2 py-0.5 dark:border-gray-600 {i === 0
+										? 'rounded-l-md'
+										: '-ml-px rounded-r-md'}"
+									class:bg-indigo-600={l.kind === k}
+									class:text-white={l.kind === k}
+									aria-pressed={l.kind === k}
+									title={k === 'sun'
+										? 'Light from a direction, the same everywhere'
+										: 'A lamp at a point: nearer places get more light'}
+									onclick={() => (l.kind = k as Light['kind'])}>{label}</button
+								>
+							{/each}
+						</div>
+						<label class="flex items-center gap-1"
+							>Colour <input
+								type="color"
+								class="h-5 w-7"
+								value={rgbToHex(l.color)}
+								oninput={(e) => (l.color = hexToRgb(e.currentTarget.value))}
+							/></label
+						>
+						<label class="flex items-center gap-1"
+							>Intensity <input
+								type="range"
+								min="0"
+								max="2"
+								step="0.05"
+								bind:value={l.intensity}
+								class="w-20"
+							/>
+							<span class="w-8 tabular-nums">{l.intensity.toFixed(2)}</span></label
+						>
+						<label class="flex items-center gap-1"
+							>Ambient <input
+								type="color"
+								class="h-5 w-7"
+								value={rgbToHex(opts.ambientColor)}
+								oninput={(e) => (opts.ambientColor = hexToRgb(e.currentTarget.value))}
+							/>
+							<input
+								type="range"
+								min="0"
+								max="1"
+								step="0.05"
+								bind:value={opts.ambient}
+								class="w-16"
+								aria-label="Ambient level"
+							/></label
+						>
+					</div>
+				{/if}
+				<details>
+					<summary class="cursor-pointer text-gray-600 dark:text-gray-300"
+						>Maps (advanced: how much each map counts)</summary
+					>
+					<div class="mt-1 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+						{#each [['normalStrength', 'Normal depth', 0, 2, true, 'Flatten (0) or deepen the normal map'], ['aoStrength', 'AO', 0, 2, !!(set && mapOf(set, 'ao')), 'How much the AO map darkens'], ['specular', 'Specular', 0, 2, true, 'Highlights (0: none, as before)'], ['roughness', 'Roughness', 0.05, 1, !(set && mapOf(set, 'roughness')), 'Used where there is no roughness map'], ['metallic', 'Metallic', 0, 1, !!(set && mapOf(set, 'metallic')), 'Scales the metallic map (0: as before)'], ['exposure', 'Exposure', 0.3, 2.5, true, 'Overall brightness']] as [key, label, min, max, enabled, hint] (key)}
+							<label
+								class="flex items-center gap-1"
+								class:opacity-50={!enabled}
+								title={String(hint)}
+								><span class="w-20">{label}</span>
+								<input
+									type="range"
+									min={Number(min)}
+									max={Number(max)}
+									step="0.05"
+									disabled={!enabled}
+									bind:value={opts[key as 'normalStrength']}
+									class="w-20"
+								/>
+								<span class="w-8 tabular-nums">{opts[key as 'normalStrength'].toFixed(2)}</span
+								></label
+							>
+						{/each}
+					</div>
+					<button
+						type="button"
+						class="mt-1 rounded-md border border-gray-300 px-2 py-0.5 text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800"
+						onclick={() => {
+							const d = defaultRelight(litBase === 'picture');
+							opts = {
+								...d,
+								lights: opts.lights,
+								ambient: opts.ambient,
+								ambientColor: opts.ambientColor
+							};
+						}}>Reset the maps' values</button
+					>
+				</details>
+				<div class="flex flex-wrap items-center gap-2">
+					<button
+						type="button"
+						class="rounded-md border border-gray-300 px-2 py-0.5 text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800"
+						disabled={exporting}
+						title="The relit image at full size into image-to-image (strength 0.35), to make the new light look natural"
+						onclick={() => exportRelit('i2i')}>Use as input (image-to-image)</button
+					>
+					<button
+						type="button"
+						class="rounded-md border border-gray-300 px-2 py-0.5 text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800"
+						disabled={exporting}
+						onclick={() => exportRelit('file')}>Save PNG</button
+					>
+					{#if set && (set.seamless.x || set.seamless.y)}
+						<label
+							class="flex items-center gap-1"
+							title="Lamps repeat across the texture's seamless edges, so the relit image tiles too (suns always do)"
+							><input type="checkbox" bind:checked={tileable} /> Keep tileable</label
+						>
+					{/if}
+					{#if exporting}<span class="text-gray-500">Rendering at full size…</span>{/if}
+				</div>
+			{/if}
 			<div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-gray-500">
 				<button
 					type="button"

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Relighting
+- The PBR Maps view's lit preview **relights**: up to four lights, each a sun (a direction) or a lamp (a point, falling off with distance), with colour, intensity and height, dragged on the preview; ambient colour and level; presets (warm key with cool rim, three-point, top light, red and blue gels). It works on ordinary pictures as well as textures (*Picture* lights the image itself). **Keep tileable** (seamless sets, on by default): lamps repeat across the seamless edges (a periodic, smooth distance), so a relit texture still tiles.
+- **Maps (advanced)**: normal depth, AO strength, specular highlights (Blinn-Phong with the roughness and metallic maps, or a roughness where there is no map), metallic and exposure. The defaults reproduce the lit preview exactly.
+- **Use as input (image-to-image)** renders the relit image at full size into Image-to-Image (strength 0.35, the source image's settings), so the model makes the new light look natural; **Save PNG** keeps the lights in the file's settings.
+
 ## 0.11.0 (2026-12-02)
 
 FLUX.3, analysis maps, experiments with scripts and profiles, linked noise, settings from any image.

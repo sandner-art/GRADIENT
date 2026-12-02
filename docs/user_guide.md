@@ -219,7 +219,12 @@ The maps come from the Texture Map Generator's networks, published with its meth
 - **Seamless**: *As rendered* follows the image's *Tiling*, so maps of a seamless render tile too; set it by hand for textures made elsewhere. Exact when both sides are multiples of 16 px.
 - **Strength** scales the normal map.
 
-The big view shows the **lit preview**: the albedo (or the picture) lit by the normal map, the light following the pointer; *Light* sets its height. Pick a map on the right to see it alone. **Download ZIP** gives the whole set with a `_maps.json` sidecar (the painted light's direction, the packs' channels); the file names match the generator's, so the set drops into Unity next to the texture. Sets are kept in `pbr_maps` in the outputs folder.
+The big view shows the **lit preview**: the albedo (or the picture) lit by the normal map. With one light it follows the pointer; *Height* sets how high the selected light is. Pick a map on the right to see it alone.
+
+**Relighting.** The maps relight ordinary pictures as well as textures: choose *Picture* to light the image itself (it keeps its colours and gets the new light on top). Under the preview:
+- **Lights**: up to four. *+ Light* adds a lamp; each light is a **Sun** (light from a direction, the same everywhere) or a **Lamp** (at a point: nearer places get more), with its **colour** and **intensity**. Drag a light's dot on the preview to move it, or select it and move the pointer. *Presets* has warm key with cool rim, three-point, top light, red and blue gels. **Ambient** is the light from everywhere (colour and level). **Keep tileable** (shown for seamless sets, on by default) makes lamps repeat across the texture's seamless edges, so the relit texture still tiles; suns always do.
+- **Maps (advanced)**: how much each map counts. *Normal depth* (0 flat, 2 twice as deep), *AO*, *Specular* highlights (with the roughness and metallic maps of a property network, or a *Roughness* where there is none), *Metallic* and *Exposure*. The defaults give the lit preview as before; *Reset the maps' values* returns to them.
+- **Use as input (image-to-image)** renders the relit image at full size and puts it into Image-to-Image at strength 0.35, with the source image's settings: the model keeps the new light and makes it look natural. **Save PNG** saves it (with the lights in its settings). **Download ZIP** gives the whole set with a `_maps.json` sidecar (the painted light's direction, the packs' channels); the file names match the generator's, so the set drops into Unity next to the texture. Sets are kept in `pbr_maps` in the outputs folder.
 
 ### Embeddings (textual inversion)
 

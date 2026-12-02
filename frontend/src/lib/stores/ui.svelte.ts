@@ -187,7 +187,11 @@ export function exploreImage(params: Record<string, unknown>, source: string) {
 	void loadImage();
 }
 
-export async function useAsInitImage(imageUrl: string, params: Record<string, unknown>) {
+export async function useAsInitImage(
+	imageUrl: string,
+	params: Record<string, unknown>,
+	opts: { strength?: number; note?: string } = {}
+) {
 	const blob = await (await fetch(imageUrl)).blob();
 	const dataUrl: string = await new Promise((resolve, reject) => {
 		const reader = new FileReader();
@@ -199,8 +203,9 @@ export async function useAsInitImage(imageUrl: string, params: Record<string, un
 	i2iFormStore.update((s) => ({
 		...s,
 		...(settings as Partial<ImageToImageRequest>),
+		...(opts.strength !== undefined ? { strength: opts.strength } : {}),
 		image_base64: dataUrl
 	}));
 	goTo('i2i');
-	notify('Image loaded as the image-to-image input', 'success');
+	notify(opts.note ?? 'Image loaded as the image-to-image input', 'success');
 }

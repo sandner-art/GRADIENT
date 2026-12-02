@@ -62,3 +62,140 @@ describe('published networks', () => {
 		expect(missingNets(null)).toEqual([]);
 	});
 });
+
+describe('relight', () => {
+	const W = 4;
+	const H = 4;
+	const fill = (r: number, g: number, b: number, a = 255) => {
+		const out = new Uint8ClampedArray(W * H * 4);
+		for (let i = 0; i < out.length; i += 4) out.set([r, g, b, a], i);
+		return out;
+	};
+	// a gently tilted normal map and some AO
+	const normal = new Uint8ClampedArray(W * H * 4);
+	for (let i = 0; i < W * H; i++)
+		normal.set([128 + (i % 7) * 9, 128 - (i % 5) * 11, 230, 255], i * 4);
+	const ao = fill(180, 180, 180);
+	const color = fill(200, 120, 60);
+
+	it('reproduces the plain lit preview with the defaults', async () => {
+		const { defaultRelight, lightFromPointer, relight, shade } = await import('./pbr.js');
+		for (const picture of [false, true]) {
+			const o = defaultRelight(picture, 0.5);
+			const dir = lightFromPointer(o.lights[0].x * W, o.lights[0].y * H, W, H, 0.5);
+			const a = shade(
+				color,
+				normal,
+				picture ? null : ao,
+				new Uint8ClampedArray(W * H * 4),
+				dir,
+				0.25,
+				picture ? 1 : 1.2
+			);
+			const b = relight(color, normal, { ao }, new Uint8ClampedArray(W * H * 4), W, H, o);
+			expect(Array.from(b)).toEqual(Array.from(a));
+		}
+	});
+
+	it('colours, lamps, flat normals and highlights', async () => {
+		const { defaultRelight, relight } = await import('./pbr.js');
+		const flat = fill(128, 128, 255);
+		const white = fill(200, 200, 200);
+		const base = { ...defaultRelight(true), ambient: 0 };
+		const red = relight(white, flat, {}, new Uint8ClampedArray(W * H * 4), W, H, {
+			...base,
+			lights: [{ kind: 'sun', x: 0.5, y: 0.5, height: 1, color: [1, 0, 0], intensity: 1 }]
+		});
+		expect(red[0]).toBeGreaterThan(150);
+		expect(red[1]).toBe(0);
+		// a lamp over the top-left corner lights it more than the opposite corner
+		const lamp = relight(white, flat, {}, new Uint8ClampedArray(W * H * 4), W, H, {
+			...base,
+			lights: [{ kind: 'lamp', x: 0, y: 0, height: 0.3, color: [1, 1, 1], intensity: 1 }]
+		});
+		expect(lamp[0]).toBeGreaterThan(lamp[(W * H - 1) * 4]);
+		// normal strength 0 flattens the map: every pixel the same
+		const flatRes = relight(white, normal, {}, new Uint8ClampedArray(W * H * 4), W, H, {
+			...base,
+			normalStrength: 0,
+			lights: [{ kind: 'sun', x: 0.2, y: 0.2, height: 0.5, color: [1, 1, 1], intensity: 1 }]
+		});
+		expect(new Set(Array.from(flatRes).filter((_, i) => i % 4 === 0)).size).toBe(1);
+		// specular adds light where the half vector meets the normal
+		const sun = {
+			kind: 'sun' as const,
+			x: 0.5,
+			y: 0.5,
+			height: 1.5,
+			color: [1, 1, 1] as [number, number, number],
+			intensity: 1
+		};
+		const matte = relight(white, flat, {}, new Uint8ClampedArray(W * H * 4), W, H, {
+			...base,
+			lights: [sun]
+		});
+		const shiny = relight(white, flat, {}, new Uint8ClampedArray(W * H * 4), W, H, {
+			...base,
+			lights: [sun],
+			specular: 1,
+			roughness: 0.3
+		});
+		expect(shiny[0]).toBeGreaterThan(matte[0]);
+	});
+
+	it('converts colours', async () => {
+		const { hexToRgb, rgbToHex } = await import('./pbr.js');
+		expect(hexToRgb('#ff8000')).toEqual([1, 128 / 255, 0]);
+		expect(rgbToHex([1, 0.5, 0])).toBe('#ff8000');
+		expect(hexToRgb('nope')).toEqual([1, 1, 1]);
+	});
+});
+
+describe('tileable relighting', () => {
+	it('repeats a lamp across tiled edges without a seam', async () => {
+		const { defaultRelight, lampDistance, lampOffset, relight } = await import('./pbr.js');
+		// periodic and smooth: the same a period away, the plain offset near the lamp
+		expect(lampOffset(0.3 + 2, 2, true)).toBeCloseTo(lampOffset(0.3, 2, true), 9);
+		expect(lampOffset(0.01, 2, true)).toBeCloseTo(0.01, 4);
+		expect(lampOffset(0.7, 2, false)).toBe(0.7);
+		expect(lampDistance(-0.3 + 2, 2, true)).toBeCloseTo(lampDistance(-0.3, 2, true), 9);
+		expect(lampDistance(0.01, 2, true)).toBeCloseTo(0.01, 4);
+		const W = 32;
+		const H = 8;
+		const flat = new Uint8ClampedArray(W * H * 4);
+		const grey = new Uint8ClampedArray(W * H * 4);
+		for (let i = 0; i < W * H; i++) {
+			flat.set([128, 128, 255, 255], i * 4);
+			grey.set([180, 180, 180, 255], i * 4);
+		}
+		const lamp = (x: number) => ({
+			kind: 'lamp' as const,
+			x,
+			y: 0.5,
+			height: 0.2,
+			color: [1, 1, 1] as [number, number, number],
+			intensity: 1
+		});
+		const render = (x: number, tile: boolean) =>
+			relight(grey, flat, {}, new Uint8ClampedArray(W * H * 4), W, H, {
+				...defaultRelight(true),
+				ambient: 0,
+				lights: [lamp(x)],
+				tile: { x: tile, y: false }
+			});
+		// moving the lamp one column right = rolling the image one column, across the wrap
+		const rolled = (tile: boolean) => {
+			const a = render(0.05, tile);
+			const b = render(0.05 + 1 / W, tile);
+			let worst = 0;
+			for (let y = 0; y < H; y++)
+				for (let x = 0; x < W; x++) {
+					const from = (y * W + ((x - 1 + W) % W)) * 4;
+					worst = Math.max(worst, Math.abs(b[(y * W + x) * 4] - a[from]));
+				}
+			return worst;
+		};
+		expect(rolled(true)).toBeLessThanOrEqual(1); // seamless: it wraps like the texture
+		expect(rolled(false)).toBeGreaterThan(20); // without wrapping, a seam at the edge
+	});
+});
