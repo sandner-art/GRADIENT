@@ -167,7 +167,38 @@ def unavailable_reason(spec: QuantSpec) -> str | None:
             f"needs the '{PACKAGES[backend]}' package: install GRADIENT's quant extras "
             "(pip install -e .[quant])"
         )
+    if backend == "torchao":
+        return torchao_problem()
     return None
+
+
+_torchao_checked: list[str | None] = []
+
+
+def torchao_problem() -> str | None:
+    """torchao is built for particular torch versions: an older one imports with a warning
+    ("Unable to import torchao Tensor objects") and then fails. Checked once."""
+    if not _torchao_checked:
+        problem = None
+        try:
+            import torchao.quantization as tq
+
+            tq.Int8WeightOnlyConfig()
+        except Exception as e:
+            from importlib.metadata import PackageNotFoundError
+            from importlib.metadata import version as package_version
+
+            try:
+                version = package_version("torchao")
+            except PackageNotFoundError:
+                version = "?"
+            problem = (
+                f"torchao {version} doesn't work with torch {torch.__version__} ({e}): update "
+                "it (uv pip install -U torchao) or use bnb-8bit, bnb-4bit or a GGUF"
+            )
+            logger.warning(problem)
+        _torchao_checked.append(problem)
+    return _torchao_checked[0]
 
 
 _arch_cache: dict[tuple[str, float], str | None] = {}

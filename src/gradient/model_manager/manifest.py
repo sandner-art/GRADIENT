@@ -12,21 +12,35 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from gradient.core.config import get_model_search_dirs
-
 logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 
 
 def manifest_path() -> Path:
-    base = get_model_search_dirs()[0]
+    """The manifest new entries go to: in the download folder."""
+    from gradient.core.model_locations import download_base
+
+    base = download_base()
     base.mkdir(parents=True, exist_ok=True)
     return base / "manifest.json"
 
 
-def _read() -> dict[str, Any]:
-    path = manifest_path()
+def _paths() -> list[Path]:
+    """Every GRADIENT-layout location's manifest, the download folder's first."""
+    from gradient.core.model_locations import locations
+
+    first = manifest_path()
+    rest = [
+        loc.path / "manifest.json"
+        for loc in locations()
+        if loc.layout == "gradient" and loc.path / "manifest.json" != first
+    ]
+    return [first, *rest]
+
+
+def _read(path: Path | None = None) -> dict[str, Any]:
+    path = path or manifest_path()
     if not path.is_file():
         return {"version": 1, "entries": {}}
     try:
@@ -38,16 +52,21 @@ def _read() -> dict[str, Any]:
         return {"version": 1, "entries": {}}
 
 
-def _write(data: dict[str, Any]) -> None:
-    path = manifest_path()
+def _write(data: dict[str, Any], path: Path | None = None) -> None:
+    path = path or manifest_path()
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
     tmp.replace(path)
 
 
 def all_entries() -> dict[str, dict[str, Any]]:
+    """All locations' entries; on a clash the download folder's (then the earlier) wins."""
     with _lock:
-        return dict(_read()["entries"])
+        merged: dict[str, dict[str, Any]] = {}
+        for path in reversed(_paths()):
+            if path.is_file():
+                merged.update(_read(path)["entries"])
+        return merged
 
 
 def get_entry(key: str) -> dict[str, Any] | None:
@@ -63,9 +82,12 @@ def set_entry(key: str, meta: dict[str, Any]) -> None:
 
 def remove_entry(key: str) -> None:
     with _lock:
-        data = _read()
-        if data["entries"].pop(key, None) is not None:
-            _write(data)
+        for path in _paths():
+            if not path.is_file():
+                continue
+            data = _read(path)
+            if data["entries"].pop(key, None) is not None:
+                _write(data, path)
 
 
 def find_by_catalog_id(catalog_id: str) -> tuple[str, dict[str, Any]] | None:

@@ -159,7 +159,7 @@ data/models/
   llm/           GGUF chat models
 ```
 
-Add more search folders (e.g. a shared models disk) in `config/config.yaml` under `paths.models.search_dirs`, or set `GRADIENT_MODEL_DIR`. The first folder is where downloads go.
+**Models on other drives, ComfyUI or A1111 folders:** Models tab → *Model folders* → add any folder; GRADIENT detects its layout (its own, a ComfyUI `models` folder, or an A1111/Forge `models` folder, sub-folders included) and searches all of them. Pick which GRADIENT-layout folder downloads go to. The same in `config/config.yaml` under `paths.models.search_dirs` (a path, or `{path, layout}`) and `paths.models.download_dir`, or with `GRADIENT_MODEL_DIR`. GRADIENT never deletes files in another app's folder.
 
 ## Configuration
 
@@ -170,7 +170,9 @@ Defaults are in [`config/default_settings.yaml`](config/default_settings.yaml); 
 | `performance.memory_mode` | `GRADIENT_MEMORY_MODE` | `auto` (default), `gpu`, `balanced`, `low`, `minimal` |
 | `performance.max_cached_pipelines` | | how many models stay loaded (default 1) |
 | `performance.attention_backend` | | e.g. `flash`, `sage` (default: PyTorch SDPA) |
-| `paths.models.search_dirs` | `GRADIENT_MODEL_DIR` | model folders |
+| `paths.models.search_dirs` | `GRADIENT_MODEL_DIR` | model folders (paths or `{path, layout}`) |
+| `paths.models.download_dir` | | where downloads go (default: the first GRADIENT-layout folder) |
+| `downloads.hf_token` | `HF_TOKEN` | Hugging Face token for gated models (or *Save token* in the Models tab) |
 | `app.port` | `GRADIENT_APP_PORT` | server port |
 
 ## Development

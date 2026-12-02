@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Model folders
+- **Several model folders, on any drive, in other apps' layouts**: Models tab → *Model folders* adds a folder; its layout is detected: GRADIENT's own, a **ComfyUI** `models` folder (checkpoints, diffusion_models, unet, loras, vae, controlnet, embeddings) or an **A1111 / Forge** `models` folder (Stable-diffusion, Lora, LyCORIS, VAE, ControlNet, and `embeddings` next to it). Their sub-folders are searched too (models named like `flux/x.gguf`). All folders are searched in order; **downloads go** to the GRADIENT-layout folder you pick. GRADIENT doesn't delete files in another app's folder. Also in the settings: `paths.models.search_dirs` entries can be `{path, layout}`, and `paths.models.download_dir`. Each GRADIENT folder keeps its own `manifest.json`; they are read together.
+- `GET /models/locations`, `PUT /models/locations`.
+
+### Hugging Face token
+- The Models tab always has the token field (it was hidden once any token was found, so a wrong one couldn't be replaced there). It shows **whose token** is used and where it comes from (`downloads.hf_token`, `HF_TOKEN`, `hf auth login`), **Check access** tests a gated repo with it before downloading (and says when a fine-grained token lacks access to gated repos), and **Save token** stores it as `hf auth login` does. A gated download that fails with a token says the account has no access, instead of asking for a token.
+- `GET /models/hf-token`, `POST /models/hf-token`, `POST /models/hf-token/check`.
+
+### Install
+- The installers add **torchvision** matching the installed torch (transformers' fast image processors; it is skipped when the index has none for that torch).
+- A **torchao** that doesn't work with the installed torch is reported in Precision (with the fix) instead of failing when a model loads.
+
 ## 0.12.0 (2026-12-02)
 
 The Explorer fixes and extends pictures: any picture, zoom in and paste back, Find and Auto fix, pan, zoom out and turn, refocus, inpainting and edit models. Relighting and PBR maps × diffusion, Marigold, regional prompts, tile seam repair, sessions kept, Describe.

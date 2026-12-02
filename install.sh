@@ -94,6 +94,12 @@ if [ -n "$INDEX" ]; then
 else
   uv pip install "$TORCH_SPEC"
 fi
+# torchvision for transformers' fast image processors (the Lab's vision models). It must match
+# torch exactly, so torch is pinned to the version just installed; without a match it is skipped.
+TORCH_VERSION="$(.venv/bin/python -c 'import torch; print(torch.__version__)')"
+if ! uv pip install torchvision "torch==${TORCH_VERSION}" ${INDEX:+--index-url "$INDEX"}; then
+  warn "No torchvision for torch ${TORCH_VERSION}: skipped (Pillow image processors are used)"
+fi
 
 # --- 4. GRADIENT and its dependencies (torch stays as installed above) -----------
 say "Installing GRADIENT${EXTRAS:+ with extras [$EXTRAS]}"

@@ -104,9 +104,20 @@ def _classify_one(exc: BaseException, repo_id: str) -> tuple[str, str]:
     )
 
     if isinstance(exc, GatedRepoError):
+        import os
+
+        from huggingface_hub import get_token
+
+        if os.environ.get("GRADIENT_HF_TOKEN") or get_token():
+            return "gated", (
+                f"'{repo_id}' is a gated model and the token used has no access to it. Accept its "
+                f"licence at https://huggingface.co/{repo_id} with the token's account (Check access "
+                "shows which account that is); a fine-grained token also needs 'Read access to "
+                "contents of all public gated repos you can access'."
+            )
         return "gated", (
             f"'{repo_id}' is a gated model. Accept its licence at https://huggingface.co/{repo_id} "
-            "and provide a Hugging Face token (HF_TOKEN env var, `hf auth login`, or the token field)."
+            "and provide a Hugging Face token (the token field, HF_TOKEN, or `hf auth login`)."
         )
     if isinstance(exc, RepositoryNotFoundError):
         return (

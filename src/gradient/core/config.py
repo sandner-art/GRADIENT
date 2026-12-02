@@ -146,10 +146,10 @@ def resolve_project_path(path_like: str | os.PathLike) -> Path:
 
 
 def get_model_search_dirs() -> list[Path]:
-    """Configured model base directories, in priority order."""
-    return [
-        resolve_project_path(d) for d in get_setting("paths.models.search_dirs", ["./data/models"])
-    ]
+    """Model locations (folders on any drive, any layout), in search order: see model_locations."""
+    from gradient.core.model_locations import locations
+
+    return [loc.path for loc in locations()]
 
 
 def get_model_subdir_name(model_type: str) -> str:
@@ -158,7 +158,9 @@ def get_model_subdir_name(model_type: str) -> str:
 
 def get_primary_model_dir(model_type: str, create: bool = True) -> Path:
     """Directory where newly downloaded models of `model_type` are stored."""
-    path = get_model_search_dirs()[0] / get_model_subdir_name(model_type)
+    from gradient.core.model_locations import download_base
+
+    path = download_base() / get_model_subdir_name(model_type)
     if create:
         path.mkdir(parents=True, exist_ok=True)
     return path

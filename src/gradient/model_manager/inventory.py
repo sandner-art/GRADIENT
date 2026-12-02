@@ -6,8 +6,9 @@ import logging
 import shutil
 from pathlib import Path
 
-from gradient.core.config import get_model_search_dirs, get_model_subdir_name
+from gradient.core.config import get_model_subdir_name
 from gradient.core.families import family_from_class
+from gradient.core.model_locations import Location, type_dirs
 
 from . import manifest
 from .schemas import GenerationDefaults, LocalModel, ModelType
@@ -65,8 +66,59 @@ def _classify(item: Path, model_type: str) -> str | None:
 
 
 def iter_type_dirs(model_type: str) -> list[Path]:
-    sub = get_model_subdir_name(model_type)
-    return [base / sub for base in get_model_search_dirs()]
+    """Folders holding models of a type, in every location and layout, in search order."""
+    return [d for _, d in type_dirs(model_type)]
+
+
+NESTED_DEPTH = 4  # sub-folder levels searched in ComfyUI / A1111 folders
+
+
+def _model_dir(item: Path, model_type: str) -> bool:
+    """In another app's layout, a folder is a model only with its own config (a diffusers or
+    PEFT folder); otherwise it is a folder of models."""
+    fmt = _classify(item, model_type)
+    return fmt is not None and not (fmt == "directory" and model_type == "lora")
+
+
+def _candidates(loc: Location, type_dir: Path, model_type: str) -> list[tuple[str, Path]]:
+    """(name, path) of the entries to classify: the folder's children, and in other apps'
+    layouts the weight files in its sub-folders too (named by their relative path)."""
+    try:
+        children = sorted(type_dir.iterdir())
+    except OSError as e:
+        logger.error("Cannot scan %s: %s", type_dir, e)
+        return []
+    if not loc.nested:
+        return [(c.name, c) for c in children]
+    out: list[tuple[str, Path]] = []
+    stack = [(type_dir, children, 0)]
+    while stack:
+        folder, items, depth = stack.pop()
+        for item in items:
+            if _is_hidden(item):
+                continue
+            if item.is_file():
+                if item.suffix.lower() in WEIGHT_SUFFIXES:
+                    out.append((item.relative_to(type_dir).as_posix(), item))
+            elif item.is_dir():
+                if _model_dir(item, model_type):
+                    out.append((item.relative_to(type_dir).as_posix(), item))
+                elif depth < NESTED_DEPTH and model_type != "diffusers":
+                    try:
+                        stack.append((item, sorted(item.iterdir()), depth + 1))
+                    except OSError:
+                        continue
+    return sorted(out)
+
+
+def path_for_key(key: str) -> Path | None:
+    """A manifest key (<sub-folder>/<name>) in the first GRADIENT-layout location that has it."""
+    from gradient.core.model_locations import locations
+
+    for loc in locations():
+        if loc.layout == "gradient" and (loc.path / key).exists():
+            return loc.path / key
+    return None
 
 
 def manifest_key(model_type: str, name: str) -> str:
@@ -114,26 +166,21 @@ def _vision_info(folder: Path) -> dict[str, str]:
 def list_local_models(model_type: ModelType, with_sizes: bool = True) -> list[LocalModel]:
     entries = manifest.all_entries()
     found: dict[str, LocalModel] = {}
-    for type_dir in iter_type_dirs(model_type):
+    for loc, type_dir in type_dirs(model_type):
         if not type_dir.is_dir():
             continue
-        try:
-            children = sorted(type_dir.iterdir())
-        except OSError as e:
-            logger.error("Cannot scan %s: %s", type_dir, e)
-            continue
-        for item in children:
+        for name, item in _candidates(loc, type_dir, model_type):
             fmt = _classify(item, model_type)
-            if fmt is None or item.name in found:
-                continue  # first search dir wins on name clashes
-            meta = entries.get(manifest_key(model_type, item.name)) or {}
+            if fmt is None or name in found:
+                continue  # the first location wins on name clashes
+            meta = entries.get(manifest_key(model_type, name)) or {}
             if fmt == "diffusers" and not meta.get("pipeline"):
                 meta = {**meta, **_pipeline_info(item)}
             elif model_type == "vision" and item.is_dir() and not meta.get("family"):
                 meta = {**_vision_info(item), **meta}
             defaults = meta.get("defaults")
-            found[item.name] = LocalModel(
-                name=item.name,
+            found[name] = LocalModel(
+                name=name,
                 type=model_type,
                 format=fmt,  # type: ignore[arg-type]
                 path=str(item),
@@ -177,10 +224,14 @@ def delete_local_model(model_type: ModelType, name: str) -> Path:
     """Delete a model folder/file inside a configured models dir. Returns the deleted path."""
     if not name or "/" in name or "\\" in name or name in (".", "..") or _is_hidden(Path(name)):
         raise ValueError(f"Invalid model name: {name!r}")
-    for type_dir in iter_type_dirs(model_type):
+    for loc, type_dir in type_dirs(model_type):
         path = type_dir / name
         if not path.exists():
             continue
+        if loc.layout != "gradient":
+            raise ValueError(
+                f"{name} is in a {loc.layout} folder ({loc.path}): delete it in that app"
+            )
         resolved = path.resolve()
         if not resolved.is_relative_to(type_dir.resolve()):
             raise ValueError("Refusing to delete outside the models directory")

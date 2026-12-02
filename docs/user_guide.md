@@ -486,7 +486,8 @@ GRADIENT keeps where you were: the open tab and gallery view, both render forms,
 
 ## Troubleshooting
 
-- **"... is a gated model"**: accept the licence on the model's Hugging Face page, then set `HF_TOKEN`, run `.venv/bin/hf auth login`, or paste a token in the Models tab.
+- **"... is a gated model"**: accept the licence on the model's Hugging Face page, then give GRADIENT a token: paste it in the Models tab (*Save token* keeps it), set `HF_TOKEN`, or run `.venv/bin/hf auth login`. If a token is already set, **Check access** in the Models tab says whose it is and whether it can read the repo: the licence must be accepted with that account (not *pending*), and a fine-grained token needs *Read access to contents of all public gated repos you can access*.
+- **Models on another drive, or in ComfyUI / A1111 folders**: Models tab → *Model folders* → add the folder (for ComfyUI or A1111, their `models` folder). GRADIENT reads them in their own layout, sub-folders included, and never deletes their files; choose which GRADIENT folder downloads go to.
 - **Out of memory (HTTP 507)**: lower the resolution or batch size, or set `memory_mode: low`.
 - **PyTorch doesn't see the GPU**: run `.venv/bin/gradient info`. PyTorch 2.15 needs an NVIDIA driver with CUDA 13 support (R580+); with older drivers the installer falls back to PyTorch 2.14 + CUDA 12.6.
 - **Model not in the list**: check it is in the right sub-folder (`diffusers/` needs `model_index.json`; single files go to `checkpoints/`). Hidden folders (starting with `.`) are ignored.

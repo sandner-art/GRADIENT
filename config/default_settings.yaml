@@ -31,14 +31,22 @@ paths:
   # Prompt styles (A1111 styles.csv, JSON). null: <data>/styles
   styles: null
   models:
-    # Base search directories, in priority order. The FIRST entry is also where
-    # the built-in model downloader stores new models.
-    # Paths can be relative (to the project root) or absolute.
-    # The GRADIENT_MODEL_DIR environment variable is prepended if set.
+    # Model folders, in search order (the first wins when two hold a model of the same name).
+    # An entry is a path (GRADIENT's layout) or {path, layout} with layout one of
+    #   gradient - GRADIENT's own sub-folders (below)
+    #   comfyui  - a ComfyUI `models` folder (checkpoints, diffusion_models, unet, loras, vae ...)
+    #   a1111    - an A1111 / Forge / SD.Next `models` folder (Stable-diffusion, Lora, VAE ...)
+    #   auto     - detect it
+    # Paths can be relative (to the project root) or absolute. GRADIENT_MODEL_DIR is put first
+    # if set. Folders can also be added in the Models tab (kept in <data>/model_locations.json).
     search_dirs:
       - "./data/models"
-      # - "/mnt/extra_storage/ai_models"   # Linux example
-      # - "D:/ai_models"                    # Windows example
+      # - "D:/ai_models"                                         # Windows example
+      # - {path: "D:/ComfyUI/models", layout: comfyui}
+      # - {path: "D:/stable-diffusion-webui/models", layout: a1111}
+    # Where new downloads go: a GRADIENT-layout folder. null: the first GRADIENT-layout folder
+    # (the Models tab's choice wins over this).
+    download_dir: null
     # Sub-directories inside each search dir (keep the defaults unless you
     # share folders with another app).
     diffusers: "diffusers"

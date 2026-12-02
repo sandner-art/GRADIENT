@@ -1,6 +1,8 @@
 <!-- frontend/src/lib/components/ModelManager.svelte -->
 <script lang="ts">
 	import { persistPart } from '#lib/stores/persist.svelte.js';
+	import ModelFolders from './shared/ModelFolders.svelte';
+	import HfToken from './shared/HfToken.svelte';
 	import { onDestroy, onMount } from 'svelte';
 	import { del, get, isApiError, post } from '#lib/apiClient.js';
 	import type {
@@ -84,6 +86,11 @@
 	);
 	const freeGb = $derived(storage?.search_dirs?.[0]?.free_gb ?? null);
 	const hasToken = $derived(Boolean(storage?.hf_token_configured || sessionToken.trim()));
+	/** the repo of the last download that failed as gated: Check access looks at it */
+	const gatedRepo = $derived(
+		[...jobs].reverse().find((j) => j.status === 'failed' && j.error_code === 'gated')?.source ??
+			null
+	);
 
 	function describeError(e: unknown): string {
 		if (isApiError(e)) {
@@ -238,28 +245,14 @@
 				</p>
 			{/if}
 		</div>
-		<div class="mt-3 grid gap-3 text-sm md:grid-cols-[1fr_auto] md:items-center">
-			<p class="text-gray-600 dark:text-gray-300">
-				Gated models (marked 🔒) need you to accept their licence on Hugging Face and a token.
-				{#if storage?.hf_token_configured}
-					<span class="font-medium text-emerald-700 dark:text-emerald-400"
-						>A token is configured.</span
-					>
-				{:else}
-					Set <code>HF_TOKEN</code> before starting GRADIENT, run <code>hf auth login</code>, or
-					paste a token here for this session (not saved).
-				{/if}
-			</p>
-			{#if !storage?.hf_token_configured}
-				<input
-					type="password"
-					autocomplete="off"
-					placeholder="hf_… (optional)"
-					bind:value={sessionToken}
-					aria-label="Hugging Face token for this session"
-					class="w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm md:w-64 dark:border-gray-600 dark:bg-gray-700"
-				/>
-			{/if}
+		<details class="mt-3">
+			<summary class="cursor-pointer text-sm text-gray-600 dark:text-gray-300"
+				>Model folders ({storage?.search_dirs?.length ?? 1}): add drives, ComfyUI or A1111 folders</summary
+			>
+			<div class="mt-2"><ModelFolders onchange={refreshLists} /></div>
+		</details>
+		<div class="mt-3">
+			<HfToken bind:token={sessionToken} repo={gatedRepo} onsaved={refreshLists} />
 		</div>
 	</section>
 
@@ -355,7 +348,8 @@
 										href="https://huggingface.co/settings/tokens"
 										target="_blank"
 										rel="noreferrer">huggingface.co/settings/tokens</a
-									>. 3. Paste it above (or set HF_TOKEN) and download again.
+									>. 3. Paste it above and press <i>Check access</i>: it says which account the
+									token is and whether it can read this repo. Then download again.
 								</p>
 							{/if}
 						{/if}

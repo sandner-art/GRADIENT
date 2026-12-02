@@ -31,7 +31,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from gradient.core.config import get_model_search_dirs, get_model_subdir_name, get_outputs_dir
+from gradient.core.config import get_model_subdir_name, get_outputs_dir
 from gradient.core.version import app_version
 
 from . import classic as C
@@ -86,8 +86,11 @@ _nets_lock = threading.Lock()
 
 # --------------------------------------------------------------------------- networks
 def pbr_model_dirs() -> list[Path]:
-    sub = get_model_subdir_name("pbr")
-    return [base / sub for base in get_model_search_dirs()]
+    """The download folder's pbr/ first (new networks go there), then every location's."""
+    from gradient.core.model_locations import download_base, type_dirs
+
+    first = download_base() / get_model_subdir_name("pbr")
+    return [first, *[d for _, d in type_dirs("pbr") if d != first]]
 
 
 def installed_nets() -> list[dict]:

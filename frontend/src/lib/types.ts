@@ -240,7 +240,14 @@ export interface DownloadJob {
 }
 
 export interface StorageInfo {
-	search_dirs: { path: string; exists: boolean; free_gb?: number; total_gb?: number }[];
+	search_dirs: {
+		path: string;
+		exists: boolean;
+		free_gb?: number;
+		total_gb?: number;
+		layout?: string;
+		source?: string;
+	}[];
 	download_dir: string;
 	hf_token_configured: boolean;
 	civitai_token_configured: boolean;

@@ -71,6 +71,11 @@ if (-not $index) {
 Say "Installing $torchSpec from $index"
 uv pip install $torchSpec --index-url $index
 if ($LASTEXITCODE -ne 0) { throw "PyTorch installation failed" }
+# torchvision for transformers' fast image processors (the Lab's vision models). It must match
+# torch exactly, so torch is pinned to the version just installed; without a match it is skipped.
+$torchVersion = (& .\.venv\Scripts\python.exe -c "import torch; print(torch.__version__)").Trim()
+uv pip install torchvision "torch==$torchVersion" --index-url $index
+if ($LASTEXITCODE -ne 0) { Warn "No torchvision for torch $torchVersion from ${index}; skipped (Pillow image processors are used)" }
 
 # --- 4. GRADIENT ---------------------------------------------------------------
 $extras = @()
