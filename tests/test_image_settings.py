@@ -49,9 +49,9 @@ def test_a1111_png_maps_onto_installed_models(tiny_sd):
     p = out["parameters"]
     assert p["model_id"] == tiny_sd and p["prompt_syntax"] == "a1111"
     assert "<lora" not in p["prompt"] and p["prompt"].endswith("film grain")
-    assert p["scheduler_id"] == "DPMSolverMultistepScheduler"
+    assert p["scheduler_id"] == "DPMSolverMultistepScheduler(use_karras_sigmas=true)"
     text = " | ".join(out["warnings"])
-    assert "Schedule type 'Karras'" in text and "Hires fix" in text
+    assert "Schedule type" not in text and "Hires fix" in text  # Karras is applied now
     assert "LoRA 'detail-tweaker' isn't installed here" in text
     # an unknown model keeps the current one
     out = read_settings(_png({"parameters": A1111.replace("tiny_sd", "juggernautXL_v9")}))

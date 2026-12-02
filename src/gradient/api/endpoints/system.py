@@ -146,7 +146,9 @@ async def get_schedulers(
             continue
         if isinstance(obj, type) and issubclass(obj, SchedulerMixin) and obj is not SchedulerMixin:
             names.add(attr)
-    return ["Default", *sorted(names)]
+    from gradient.ai.diffusion.pipelines import SAMPLER_VARIANTS
+
+    return ["Default", *sorted(names | set(SAMPLER_VARIANTS))]
 
 
 # --- Runtime info ---

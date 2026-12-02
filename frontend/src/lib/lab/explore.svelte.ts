@@ -424,9 +424,11 @@ const ARROWS: Record<string, string> = { '1,0': '→', '-1,0': '←', '0,1': '�
 
 /**
  * Pan or zoom out: the new view becomes the explored picture, with the new part (and a ring
- * along the seam) marked to generate from step 0. Pans also build a panorama.
+ * along the seam) marked to generate, from `startAt` of the run (0 = from noise, free to
+ * compose; later = the pre-filled continuation of the kept part sets the layout). Pans also
+ * build a panorama.
  */
-export async function cameraMove(m: CameraMove): Promise<boolean> {
+export async function cameraMove(m: CameraMove, startAt = 0.25): Promise<boolean> {
 	const s = explore.session;
 	const start = explore.start;
 	if (!s || !start) return false;
@@ -455,7 +457,9 @@ export async function cameraMove(m: CameraMove): Promise<boolean> {
 	explore.panorama = panorama;
 	explore.mask = res.mask_base64;
 	const ok = await loadImage();
-	explore.step = 0; // new content: from the start
+	// branch where the kept part and the pre-fill already set the composition (0: free)
+	const steps = explore.start?.steps ?? 1;
+	explore.step = Math.min(steps - 1, Math.round(steps * startAt));
 	return ok;
 }
 

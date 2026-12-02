@@ -17,6 +17,7 @@ from gradient.database.session import dispose_engine, init_db
 from gradient.gallery import experiments, sweeps
 
 from . import websocket as websocket_endpoints
+from .endpoints import describe as describe_endpoints
 from .endpoints import experiments as experiments_endpoints
 from .endpoints import generate as generate_endpoints
 from .endpoints import history as history_endpoints
@@ -33,6 +34,7 @@ from .endpoints import status as status_endpoints
 from .endpoints import styles as styles_endpoints
 from .endpoints import sweeps as sweeps_endpoints
 from .endpoints import system as system_endpoints
+from .endpoints import ui_state as ui_state_endpoints
 from .endpoints import visualize as visualize_endpoints
 
 logger = logging.getLogger(__name__)
@@ -104,6 +106,8 @@ app.include_router(pbr_endpoints.router, prefix="/api/v1", tags=["PBR maps"])
 app.include_router(experiments_endpoints.router, prefix="/api/v1", tags=["Experiments"])
 app.include_router(image_settings_endpoints.router, prefix="/api/v1", tags=["Gallery"])
 app.include_router(scripts_endpoints.router, prefix="/api/v1", tags=["Experiments"])
+app.include_router(ui_state_endpoints.router, prefix="/api/v1", tags=["UI state"])
+app.include_router(describe_endpoints.router, prefix="/api/v1", tags=["Describe"])
 
 
 @app.middleware("http")

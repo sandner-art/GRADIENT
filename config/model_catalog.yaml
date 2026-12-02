@@ -1253,6 +1253,56 @@ models:
     verified: false
     notes: "Only the Small model is Apache-2.0 (Base and Large are non-commercial). Size is approximate."
 
+  - id: smolvlm2-2b
+    name: "SmolVLM2 2.2B Instruct"
+    type: vision
+    family: smolvlm
+    source: huggingface
+    repo_id: HuggingFaceTB/SmolVLM2-2.2B-Instruct
+    revision: main
+    files: null
+    allow_patterns: ["*.json", "*.safetensors", "*.txt", "*.jinja"]
+    ignore_patterns: null
+    variant: null
+    torch_dtype: bfloat16
+    gated: false
+    license: apache-2.0
+    size_gb: 4.5
+    min_vram_gb: 6
+    pipeline: AutoModelForImageTextToText
+    base_model_family: null
+    defaults: null
+    tags: [vision, describe, image-text-to-text]
+    description: "Small vision-language model (Idefics3 architecture): describes a picture as a prompt for Describe, inside GRADIENT."
+    homepage: https://huggingface.co/HuggingFaceTB/SmolVLM2-2.2B-Instruct
+    verified: false
+    notes: "Apache-2.0. Size is approximate. Runs inside GRADIENT with transformers (Describe: Local); transformers may ask for the num2words package."
+
+  - id: smolvlm2-500m
+    name: "SmolVLM2 500M Video Instruct"
+    type: vision
+    family: smolvlm
+    source: huggingface
+    repo_id: HuggingFaceTB/SmolVLM2-500M-Video-Instruct
+    revision: main
+    files: null
+    allow_patterns: ["*.json", "*.safetensors", "*.txt", "*.jinja"]
+    ignore_patterns: null
+    variant: null
+    torch_dtype: bfloat16
+    gated: false
+    license: apache-2.0
+    size_gb: 1.0
+    min_vram_gb: 2
+    pipeline: AutoModelForImageTextToText
+    base_model_family: null
+    defaults: null
+    tags: [vision, describe, image-text-to-text]
+    description: "The smallest SmolVLM2 that still describes pictures usefully: fast on a CPU, for Describe."
+    homepage: https://huggingface.co/HuggingFaceTB/SmolVLM2-500M-Video-Instruct
+    verified: false
+    notes: "Apache-2.0. Size is approximate. Runs inside GRADIENT with transformers (Describe: Local); transformers may ask for the num2words package."
+
   - id: da3-small
     name: "Depth Anything 3 Small"
     type: vision

@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { get, post, isApiError, type ApiError } from '#lib/apiClient.js';
 	import { onMount, tick } from 'svelte'; // Import tick for scrolling
+	import { persistPart } from '#lib/stores/persist.svelte.js';
 
 	// --- Types (Mirroring backend models - ideally move to types.ts) ---
 	interface LLMConfig {
@@ -57,6 +58,25 @@
         stop: null // No default stop tokens
     };
     let useStreaming: boolean = true; // Default to streaming
+
+    // the conversation and its settings stay across restarts
+    persistPart(
+        'chat',
+        () => ({ messages, llmConfig, generationParams, useStreaming }),
+        (v) => {
+            const s = v as Partial<{
+                messages: ChatMessage[];
+                llmConfig: LLMConfig;
+                generationParams: GenerationParams;
+                useStreaming: boolean;
+            }> | null;
+            if (!s) return;
+            if (Array.isArray(s.messages)) messages = s.messages;
+            if (s.llmConfig) llmConfig = { ...llmConfig, ...s.llmConfig };
+            if (s.generationParams) generationParams = { ...generationParams, ...s.generationParams };
+            if (typeof s.useStreaming === 'boolean') useStreaming = s.useStreaming;
+        }
+    );
 
     let chatContainerElement: HTMLElement; // For auto-scrolling
 

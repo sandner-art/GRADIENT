@@ -2,6 +2,7 @@
 <!-- Everyday rendering (text-to-image and image-to-image). Queues jobs instead of waiting,
      so you can keep changing settings and queue more while the GPU works. -->
 <script lang="ts">
+	import DescribeButton from '../shared/DescribeButton.svelte';
 	import { onMount } from 'svelte';
 	import type { Writable } from 'svelte/store';
 	import { get } from '#lib/apiClient.js';
@@ -395,7 +396,16 @@
 
 			<!-- prompts -->
 			<div>
-				<label for="{mode}_prompt" class={ui.label}>Prompt</label>
+				<div class="flex items-center justify-between gap-2">
+					<label for="{mode}_prompt" class={ui.label}>Prompt</label>
+					{#if mode === 'image' && $store.image_base64}
+						<DescribeButton
+							label="✨ Describe the input"
+							image={() => $store.image_base64 ?? null}
+							ondescribed={(text) => set('prompt', text)}
+						/>
+					{/if}
+				</div>
 				<textarea
 					id="{mode}_prompt"
 					rows="4"

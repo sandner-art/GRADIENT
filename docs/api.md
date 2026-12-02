@@ -271,3 +271,9 @@ Endpoints related to generating data for visualizations.
 *   Endpoints for managing model downloads or configuration.
 *   Endpoints related to specific research experiments.
 
+## Describe and session state
+
+*   **`POST /describe`** (`image_base64`, `backend` (`ollama`, `openai`, `local`; default `describe.backend`), `model` (default `describe.<backend>_model`, else the first vision model there), `style` (`prompt`, `tags`, `detailed`), `instruction` (asked instead of the style's), `temperature`, `max_tokens`): `text` (cleaned: no preamble, quotes or thinking), `backend`, `model`, `performance_ms`. Local models run on the GPU queue.
+*   **`GET /describe/models`**: `local` (vision-language models in `models/vision`), `ollama` (models with the vision capability; `null` when Ollama didn't answer), `openai` (the server's models; `null` when it didn't answer), `backend`, `errors`.
+*   **`GET /ui/state`**, **`PUT /ui/state`** (any JSON object, up to 64 MB; written atomically to `data/ui_state.json`), **`DELETE /ui/state`**: the web UI's session state. The UI owns its shape (named parts: `ui`, `t2i`, `i2i`, `lab`, `explore`, `explorer`, `maps.pane`, `chat`...).
+*   **Samplers**: `scheduler_id` takes a class name with options, `Name(timestep_spacing=trailing)` or `Name(use_karras_sigmas=true)`; `LCMScheduler` and `TCDScheduler` are offered for SD 1.x / 2.x / SDXL models. `GET /system/schedulers?model_id=` lists them for a loaded model.

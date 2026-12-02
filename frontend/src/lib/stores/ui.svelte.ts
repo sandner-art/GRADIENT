@@ -240,7 +240,8 @@ export async function explorePicture(
 				notify(`${problem} The Lab's model and prompt guide the new parts.`, 'error');
 				return;
 			}
-			request = baseRequest();
+			// a prompt alone (e.g. a description) goes with the Lab's model
+			request = saved.prompt ? { ...baseRequest(), prompt: saved.prompt } : baseRequest();
 		}
 		const dataUrl = await toDataUrl(imageUrl);
 		const { width, height } = await imageSize(dataUrl);

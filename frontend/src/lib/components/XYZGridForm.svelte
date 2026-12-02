@@ -1,6 +1,7 @@
 <!-- frontend/src/lib/components/XYZGridForm.svelte -->
 <script lang="ts">
 	import { get, post, isApiError, type ApiError } from '#lib/apiClient.js';
+	import { persistPart } from '#lib/stores/persist.svelte.js';
 	import type {
 		XYZGridRequest,
 		XYZGridResponse,
@@ -87,6 +88,40 @@
 
 	let isLoading = false;
 	let error: string | null = null;
+
+	// the grid's settings stay across restarts
+	persistPart(
+		'xyz',
+		() => ({
+			baseParams,
+			xAxisEnabled,
+			xAxisParam,
+			xAxisValuesString,
+			yAxisEnabled,
+			yAxisParam,
+			yAxisValuesString,
+			zAxisEnabled,
+			zAxisParam,
+			zAxisValuesString
+		}),
+		(v) => {
+			const s = v as Record<string, unknown> | null;
+			if (!s) return;
+			if (s.baseParams && typeof s.baseParams === 'object')
+				baseParams = { ...baseParams, ...(s.baseParams as Partial<DiffusionTaskBase>) };
+			const flag = (k: string) => (typeof s[k] === 'boolean' ? (s[k] as boolean) : null);
+			const text = (k: string) => (typeof s[k] === 'string' ? (s[k] as string) : null);
+			xAxisEnabled = flag('xAxisEnabled') ?? xAxisEnabled;
+			yAxisEnabled = flag('yAxisEnabled') ?? yAxisEnabled;
+			zAxisEnabled = flag('zAxisEnabled') ?? zAxisEnabled;
+			xAxisParam = text('xAxisParam') ?? xAxisParam;
+			yAxisParam = text('yAxisParam') ?? yAxisParam;
+			zAxisParam = text('zAxisParam') ?? zAxisParam;
+			xAxisValuesString = text('xAxisValuesString') ?? xAxisValuesString;
+			yAxisValuesString = text('yAxisValuesString') ?? yAxisValuesString;
+			zAxisValuesString = text('zAxisValuesString') ?? zAxisValuesString;
+		}
+	);
 
 	// --- Helper to parse axis values ---
 	function parseAxisValues(inputString: string, paramType: string): any[] | null {

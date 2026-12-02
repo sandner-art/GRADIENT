@@ -3,6 +3,7 @@
      network, roughness, metallic and the engine packs. A lit preview moves the light with the
      pointer; the set downloads as a ZIP that Unity, HDRP, glTF and Unreal can use. -->
 <script lang="ts">
+	import { persistPart } from '#lib/stores/persist.svelte.js';
 	import { getOutput, imageUrl } from '#lib/gallery/api.js';
 	import { canvasPng, downloadBlob } from '#lib/labFiles.js';
 	import {
@@ -197,11 +198,65 @@
 		return { w, h, color: data(c, w, h), normal: data(n, w, h), ao: a, roughness: r, metallic: m };
 	}
 
-	// a seamless set stays seamless when relit (lamps repeat across its tiled edges)
-	let tileable = $state(true);
+	// lights wrap around the edges (a lamp near one side lights the opposite one too), so the
+	// relit image tiles; by default as the texture's own seamless axes
+	type Wrap = 'auto' | 'off' | 'x' | 'y' | 'xy';
+	let wrap = $state<Wrap>('auto');
+	const WRAPS: [Wrap, string][] = [
+		['auto', 'as the texture'],
+		['off', 'off'],
+		['x', 'left ↔ right'],
+		['y', 'top ↔ bottom'],
+		['xy', 'both']
+	];
+	// the pane's settings and lights stay across restarts
+	persistPart(
+		'maps.pane',
+		() => ({
+			network,
+			networkOnly,
+			seamless,
+			detail,
+			strength,
+			view,
+			litBase,
+			opts,
+			selected,
+			wrap
+		}),
+		(v) => {
+			const s = v as Partial<{
+				network: string;
+				networkOnly: boolean;
+				seamless: Seamless;
+				detail: number;
+				strength: number;
+				view: string;
+				litBase: 'albedo' | 'picture';
+				opts: RelightOptions;
+				selected: number;
+				wrap: Wrap;
+			}> | null;
+			if (!s) return;
+			if (typeof s.network === 'string') network = s.network;
+			if (typeof s.networkOnly === 'boolean') networkOnly = s.networkOnly;
+			if (s.seamless) seamless = s.seamless;
+			if (typeof s.detail === 'number') detail = s.detail;
+			if (typeof s.strength === 'number') strength = s.strength;
+			if (typeof s.view === 'string') view = s.view;
+			if (s.litBase === 'albedo' || s.litBase === 'picture') litBase = s.litBase;
+			if (s.opts && Array.isArray(s.opts.lights)) opts = { ...opts, ...s.opts };
+			if (typeof s.selected === 'number') selected = s.selected;
+			if (s.wrap) wrap = s.wrap;
+		}
+	);
+
 	$effect(() => {
 		const s = set;
-		opts.tile = s && tileable ? { x: s.seamless.x, y: s.seamless.y } : { x: false, y: false };
+		opts.tile =
+			wrap === 'auto'
+				? { x: !!s?.seamless.x, y: !!s?.seamless.y }
+				: { x: wrap === 'x' || wrap === 'xy', y: wrap === 'y' || wrap === 'xy' };
 	});
 
 	$effect(() => {
@@ -712,13 +767,21 @@
 						disabled={exporting}
 						onclick={() => exportRelit('file')}>Save PNG</button
 					>
-					{#if set && (set.seamless.x || set.seamless.y)}
-						<label
-							class="flex items-center gap-1"
-							title="Lamps repeat across the texture's seamless edges, so the relit image tiles too (suns always do)"
-							><input type="checkbox" bind:checked={tileable} /> Keep tileable</label
+					<label
+						class="flex items-center gap-1"
+						title="Lamps wrap around the edges: one near the left edge also lights the right one, so the relit image tiles (suns always do). 'As the texture' follows the set's seamless axes."
+						>Lights wrap
+						<select
+							class="rounded border border-gray-300 bg-white px-1 py-0.5 text-xs dark:border-gray-600 dark:bg-gray-800"
+							bind:value={wrap}
 						>
-					{/if}
+							{#each WRAPS as [value, text] (value)}<option {value}
+									>{text}{value === 'auto' && set
+										? ` (${set.seamless.x || set.seamless.y ? seamlessLabel(set.seamless) : 'none'})`
+										: ''}</option
+								>{/each}
+						</select>
+					</label>
 					{#if exporting}<span class="text-gray-500">Rendering at full size…</span>{/if}
 				</div>
 			{/if}

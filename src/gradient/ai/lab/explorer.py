@@ -48,7 +48,12 @@ from gradient.ai.diffusion import preview
 from gradient.ai.diffusion.guidance import parse_guidance_schedule
 from gradient.ai.diffusion.loading import get_pipeline
 from gradient.ai.diffusion.models import Text2ImageRequest
-from gradient.ai.diffusion.pipelines import compatible_schedulers, generate_images, resolve_seed
+from gradient.ai.diffusion.pipelines import (
+    compatible_schedulers,
+    generate_images,
+    parse_sampler,
+    resolve_seed,
+)
 from gradient.core.config import get_setting
 from gradient.core.jobs import check_cancelled, report_progress
 
@@ -474,7 +479,7 @@ def _effective_request(spec: ExploreBase) -> tuple[Text2ImageRequest, str | None
         raise ValueError(f"The explorer doesn't support {entry.family or entry.pipeline_class} yet")
     default = (entry.default_scheduler_config or {}).get("_class_name")
     current = req.scheduler_id if req.scheduler_id and req.scheduler_id != "Default" else default
-    if current not in SUPPORTED_SCHEDULERS:
+    if parse_sampler(current or "")[0] not in SUPPORTED_SCHEDULERS:
         compatible = compatible_schedulers(entry)
         for alt in FALLBACK_SCHEDULERS:
             if alt in compatible:

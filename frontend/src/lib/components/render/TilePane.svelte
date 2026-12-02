@@ -2,12 +2,21 @@
 <!-- Tile view of an image: repeated 3 × 3 (or shifted by half, so the wrap edges meet in the
      middle) with seam scores, to check a seamless texture before using it. -->
 <script lang="ts">
+	import { persistPart } from '#lib/stores/persist.svelte.js';
 	import { imageUrl } from '#lib/gallery/api.js';
 	import { seamScores, seamVerdict } from '#lib/tiling.js';
 
 	let { id }: { id: number | null } = $props();
 
 	let view = $state<'repeat' | 'offset'>('repeat');
+	persistPart(
+		'tile.pane',
+		() => ({ view }),
+		(v) => {
+			const s = v as { view?: 'repeat' | 'offset' } | null;
+			if (s?.view === 'repeat' || s?.view === 'offset') view = s.view;
+		}
+	);
 	let scores = $state<{ x: number; y: number } | null>(null);
 	let offsetUrl = $state<string | null>(null);
 

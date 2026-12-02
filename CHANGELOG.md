@@ -24,6 +24,23 @@
 - **Refocus** on the marked region: depth from **Depth Anything 3** (Small, Base, Mono Large; the official network code vendored, Apache-2.0) or **Depth Anything V2 Small**, new in the Models tab → Vision, or, without it, the region as the near plane; a lens blur by depth layers (far to near, premultiplied, no dark halos). The result becomes the explored picture, with **newly in focus** (soft before: deblur) and **revealed background** (behind blurred foreground edges) ready to mark and redraw.
 - **Guidance in the region / outside** for branches (spatial CFG; SD 1.x, SDXL, SD 3.x): emphasis without blur.
 
+### Samplers
+- **LCM and TCD** for every SD 1.x / 2.x / SDXL model (LCM-LoRA, TCD, Hyper-SD, DMD2 need them; diffusers doesn't list them as compatible, so they were refused).
+- **Sampler options** as model cards ask: `EulerDiscreteScheduler(timestep_spacing=trailing)` (SDXL-Lightning), the Euler a and DDIM trailing variants (Turbo, Hyper-SD), and `DPMSolverMultistepScheduler(use_karras_sigmas=true)` (A1111's DPM++ 2M Karras; dropped A1111 and ComfyUI settings with Karras now load it). An option never sticks to the next render.
+
+### Explorer
+- **Pan and zoom out** no longer draw a new picture around the kept one: the new part is pre-filled with a smooth continuation of the kept part, and **Start** (*anchored* by default: from 25 %, broad layout kept; *close*; *free*) sets where branches begin.
+- **Save** every image the Explorer shows: the current image and each branch in the viewer too.
+
+### Maps
+- **Lights wrap** for every set (as the texture, left ↔ right, top ↔ bottom, both, off): lamps near one edge light the opposite one, so the relit image tiles.
+
+### Session
+- **Your session is kept** across reloads and restarts: tabs and sub-tabs, both render forms, the Lab, the Explorer's place (with *Resume*), the preview panel's view, the Maps pane and tool, the XYZ grid, the LLM chat. Saved in `data/ui_state.json` (`GET`/`PUT`/`DELETE /api/v1/ui/state`).
+
+### Describe
+- **✨ Describe** writes a prompt for a picture with a vision model: Ollama, an OpenAI-compatible server (LM Studio, llama.cpp, vLLM) or a local model (SmolVLM2 2.2B / 500M in the catalog). In the Explorer, Image-to-Image and the drop dialog. `describe.*` settings; `POST /api/v1/describe`, `GET /api/v1/describe/models`.
+
 ### Install and update
 - `update.ps1` / `update.sh` reinstall the packages and rebuild the web UI when the code is current but the install is older (patches applied with `git am`, a pull by hand), instead of saying "Already up to date". `-Check` says so too.
 - New dependencies for Depth Anything 3: `einops`, `omegaconf`, `addict` (small, pure Python).

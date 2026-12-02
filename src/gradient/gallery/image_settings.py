@@ -63,6 +63,8 @@ COMFY_SAMPLERS = {
     "deis": "DEISMultistepScheduler",
     "lcm": "LCMScheduler",
 }
+#: DPM++ 2M with Karras sigmas (A1111 "DPM++ 2M Karras", ComfyUI dpmpp_2m + karras)
+KARRAS_DPM = "DPMSolverMultistepScheduler(use_karras_sigmas=true)"
 # families whose samplers mean the same thing in A1111 and diffusers; flow-matching models
 # (FLUX, SD3, Qwen-Image, ...) keep their own default sampler
 DDPM_FAMILIES = {"sd15", "sd2", "sdxl", "pixart", "kandinsky"}
@@ -198,10 +200,13 @@ def _comfy(graph: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         params["guidance_scale"] = float(inp["cfg"])
     if isinstance(inp.get("denoise"), (int, float)) and inp["denoise"] < 1:
         params["strength"] = float(inp["denoise"])
+    karras = False
     if name := inp.get("sampler_name"):
         params["_sampler"] = COMFY_SAMPLERS.get(str(name))
         params["_sampler_name"] = str(name)
-    if inp.get("scheduler") not in (None, "normal", "simple"):
+        if inp.get("scheduler") == "karras" and params["_sampler"] == "DPMSolverMultistepScheduler":
+            params["_sampler"], karras = KARRAS_DPM, True
+    if inp.get("scheduler") not in (None, "normal", "simple") and not karras:
         warnings.append(f"ComfyUI scheduler '{inp['scheduler']}' isn't applied")
     if (t := text_of(inp.get("positive"))) is not None:
         params["prompt"] = t
@@ -337,12 +342,20 @@ def read_settings(data: bytes) -> dict[str, Any]:
             out["source"] = "a1111"
             params["prompt_syntax"] = "a1111"  # (word:1.2) weights mean what they meant there
             sampler_name = fields.get("Sampler")
+            schedule = fields.get("Schedule type", "").lower()
+            karras = False
             if sampler_name:
-                params["_sampler"] = A1111_SAMPLERS.get(sampler_name.lower())
-                if params["_sampler"] is None and sampler_name.endswith("Scheduler"):
+                lower = sampler_name.lower()
+                karras = lower.endswith(" karras") or schedule == "karras"
+                params["_sampler"] = A1111_SAMPLERS.get(lower.removesuffix(" karras"))
+                if params["_sampler"] is None and "Scheduler" in sampler_name:
                     params["_sampler"] = sampler_name  # GRADIENT's own A1111 text
+                if karras and params["_sampler"] == "DPMSolverMultistepScheduler":
+                    params["_sampler"] = KARRAS_DPM
+                else:
+                    karras = False
                 params["_sampler_name"] = sampler_name
-            if fields.get("Schedule type", "").lower() not in ("", "automatic", "normal"):
+            if schedule not in ("", "automatic", "normal") and not karras:
                 warnings.append(f"Schedule type '{fields['Schedule type']}' isn't applied")
             if "SDE" in (sampler_name or ""):
                 warnings.append(f"'{sampler_name}' becomes the plain multistep DPM-Solver")

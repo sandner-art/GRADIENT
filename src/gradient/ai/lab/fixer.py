@@ -158,9 +158,35 @@ def paste(request: FixPasteRequest) -> FixPasteResponse:
     )
 
 
+def fill_smooth(img: np.ndarray, known: np.ndarray) -> np.ndarray:
+    """Fill the unknown pixels with a smooth continuation of the nearby known ones
+    (normalised convolution: the known pixels blurred, divided by their blurred coverage,
+    with the radius doubled where nothing reaches yet). Near the kept part it continues its
+    local colours; farther out it averages more of them. (H, W, 3) float."""
+    h, w = known.shape
+    weight = known.astype(np.float64)
+    out = np.zeros(img.shape, np.float64)
+    todo = ~known
+    radius = max(4, max(w, h) // 12)
+    while todo.any():
+        a = _box_blur(weight, radius).astype(np.float64)
+        reach = todo & (a > 1e-3)
+        if reach.any():
+            for k in range(3):
+                c = _box_blur(img[..., k] * weight, radius).astype(np.float64)
+                out[..., k][reach] = c[reach] / a[reach]
+            todo &= ~reach
+        if radius > 2 * max(w, h):  # nothing known at all
+            out[todo] = img[known].mean(0) if known.any() else 0
+            break
+        radius *= 2
+    out[known] = img[known]
+    return out.astype(np.float32)
+
+
 def canvas(request: FixCanvasRequest) -> FixCanvasResponse:
     """A camera move: the new view with the kept part in place (exact pixels), the new part
-    pre-filled from the edges, and the region to generate (the new part plus a ring of the
+    pre-filled with a smooth continuation of it, and the region to generate (the new part plus a ring of the
     kept part along the seam, so the border is redrawn)."""
     img = _image(request.image_base64)
     w, h = img.size
@@ -181,12 +207,9 @@ def canvas(request: FixCanvasRequest) -> FixCanvasResponse:
         view[y0:y1, x0:x1] = np.asarray(img.resize((kw, kh), Image.Resampling.LANCZOS), np.float32)
     known = np.zeros((h, w), bool)
     known[y0:y1, x0:x1] = True
-    # pre-fill: the kept part's edges continued outwards, blurred (colours for early steps)
-    kept = view[y0:y1, x0:x1]
-    pad = ((y0, h - y1), (x0, w - x1), (0, 0))
-    filled = np.pad(kept, pad, mode="edge")
-    soft = np.stack([_box_blur(filled[..., c], max(4, min(w, h) // 16)) for c in range(3)], -1)
-    view = np.where(known[..., None], view, soft)
+    # pre-fill: a smooth continuation of the kept part (its broad colours and light), so a
+    # branch from a later step inherits a composition that already fits the kept part
+    view = np.where(known[..., None], view, fill_smooth(view, known))
     region = ~known
     if request.ring:
         region |= _within(region, request.ring)

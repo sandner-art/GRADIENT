@@ -4,6 +4,7 @@
      images of the newest finished job), Explore, Tile (seams) and Maps (PBR maps). The strip
      below lists this form's jobs. -->
 <script lang="ts">
+	import { persistPart } from '#lib/stores/persist.svelte.js';
 	import ExplorePane from './ExplorePane.svelte';
 	import MapsPane from './MapsPane.svelte';
 	import TilePane from './TilePane.svelte';
@@ -25,6 +26,20 @@
 	let compareWith = $state<number | null>(null);
 	let wipe = $state(50);
 	let fit = $state(true);
+	// the chosen view (Result, Compare, Explore, Tile, Maps...) stays across restarts
+	// svelte-ignore state_referenced_locally
+	persistPart(
+		`preview.${form}`,
+		() => ({ mode, fit, wipe }),
+		(v) => {
+			const s = v as { mode?: Mode; fit?: boolean; wipe?: number } | null;
+			if (!s) return;
+			if (s.mode && ['live', 'compare', 'batch', 'explore', 'tile', 'maps'].includes(s.mode))
+				mode = s.mode;
+			if (typeof s.fit === 'boolean') fit = s.fit;
+			if (typeof s.wipe === 'number') wipe = s.wipe;
+		}
+	);
 
 	const jobs = $derived(formJobs[form].map((id) => queue.jobs[id]).filter(Boolean) as QueueJob[]);
 	const running = $derived(jobs.find((j) => j.status === 'running') ?? null);

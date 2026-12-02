@@ -21,7 +21,8 @@
 		onclose,
 		oncontinue,
 		onuse,
-		onpaste
+		onpaste,
+		onsave
 	}: {
 		items: ViewerItem[];
 		index: number;
@@ -31,6 +32,8 @@
 		onuse?: (i: number) => void;
 		/** zoomed in: paste the branch back into the image it came from */
 		onpaste?: (i: number) => void;
+		/** download the image at i (0 = the reference) */
+		onsave?: (i: number) => void;
 	} = $props();
 
 	type Mode = 'view' | 'wipe' | 'diff';
@@ -345,8 +348,23 @@
 			>← → step · hold Space: reference · W wipe · D difference · M region · R pin as reference · O
 			original · Enter continue · Esc close</span
 		>
+		{#if onsave && index === 0}
+			<button
+				type="button"
+				class="text-indigo-600 hover:underline dark:text-indigo-400"
+				onclick={() => onsave?.(index)}>↓ Save</button
+			>
+		{/if}
 		{#if index > 0}
 			<span class="flex gap-2">
+				{#if onsave}
+					<button
+						type="button"
+						class="text-indigo-600 hover:underline dark:text-indigo-400"
+						title="Download this branch (PNG with its settings)"
+						onclick={() => onsave?.(index)}>↓ Save</button
+					>
+				{/if}
 				{#if onpaste}
 					<button
 						type="button"

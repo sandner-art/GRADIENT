@@ -31,6 +31,7 @@
 		outputIds
 	} from '#lib/stores/queue.svelte.js';
 	import { setupNavigation } from '#lib/stores/nav.svelte.js';
+	import { keepSession } from '#lib/stores/session.svelte.js';
 	import { t2iFormStore } from '#lib/stores/t2iFormStore.js';
 	import { goTo, notify, openViewer, ui, type Tab } from '#lib/stores/ui.svelte.js';
 	import type { XYZGridResponse } from '#lib/types.js';
@@ -62,6 +63,7 @@
 	let noModels = $state(false);
 
 	onMount(() => {
+		void keepSession(); // tabs, forms, the Lab and the Explorer as they were last time
 		connectQueue();
 		(async () => {
 			try {

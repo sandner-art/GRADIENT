@@ -1,6 +1,7 @@
 <!-- frontend/src/lib/components/gallery/Gallery.svelte -->
 <!-- Everything GRADIENT has rendered: filter, browse, select, rate, tag, delete; or browse by run. -->
 <script lang="ts">
+	import { persistPart } from '#lib/stores/persist.svelte.js';
 	import { onMount } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import ExportDialog from './ExportDialog.svelte';
@@ -45,6 +46,14 @@
 		count: number;
 	} | null>(null);
 	let size = $state(180);
+	persistPart(
+		'gallery',
+		() => ({ size }),
+		(v) => {
+			const s = v as { size?: number } | null;
+			if (typeof s?.size === 'number') size = s.size;
+		}
+	);
 	let search = $state(ui.galleryFilter.q ?? '');
 	const selected = new SvelteSet<number>();
 	let lastClicked = $state<number | null>(null);

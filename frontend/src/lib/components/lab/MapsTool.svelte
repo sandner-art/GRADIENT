@@ -2,6 +2,7 @@
 <!-- Analysis maps for the Lab's base settings: formation (settle time), sensitivity sweeps
      (CFG, steps, LoRA weight, word weight), seed variance / uncertainty, guidance. -->
 <script lang="ts">
+	import { persistPart } from '#lib/stores/persist.svelte.js';
 	import { post } from '#lib/apiClient.js';
 	import { baseProblem, baseRequest, lab, runLabJob } from '#lib/lab/labState.svelte.js';
 	import * as ui from '#lib/lab/ui.js';
@@ -56,6 +57,48 @@
 	// guidance
 	let guidance = $state<GuidanceMapResponse | null>(null);
 	let guidanceView = $state<'overlay' | 'map'>('overlay');
+
+	// which map and its settings stay across restarts (results are in the gallery)
+	persistPart(
+		'lab.maps',
+		() => ({
+			mode,
+			formationView,
+			parameter,
+			valuesText,
+			word,
+			preset,
+			atText,
+			branches,
+			varianceView,
+			guidanceView
+		}),
+		(v) => {
+			const s = v as Partial<{
+				mode: Mode;
+				formationView: 'map' | 'overlay';
+				parameter: SweepParameter;
+				valuesText: string;
+				word: string;
+				preset: 'seed' | 'uncertainty';
+				atText: string;
+				branches: number;
+				varianceView: 'overlay' | 'map' | 'mean' | 'content';
+				guidanceView: 'overlay' | 'map';
+			}> | null;
+			if (!s) return;
+			if (s.mode) mode = s.mode;
+			if (s.formationView) formationView = s.formationView;
+			if (s.parameter) parameter = s.parameter;
+			if (typeof s.valuesText === 'string') valuesText = s.valuesText;
+			if (typeof s.word === 'string') word = s.word;
+			if (s.preset) preset = s.preset;
+			if (typeof s.atText === 'string') atText = s.atText;
+			if (typeof s.branches === 'number') branches = s.branches;
+			if (s.varianceView) varianceView = s.varianceView;
+			if (s.guidanceView) guidanceView = s.guidanceView;
+		}
+	);
 
 	const values = $derived(
 		valuesText

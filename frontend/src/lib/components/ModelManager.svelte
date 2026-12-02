@@ -1,5 +1,6 @@
 <!-- frontend/src/lib/components/ModelManager.svelte -->
 <script lang="ts">
+	import { persistPart } from '#lib/stores/persist.svelte.js';
 	import { onDestroy, onMount } from 'svelte';
 	import { del, get, isApiError, post } from '#lib/apiClient.js';
 	import type {
@@ -42,6 +43,15 @@
 	let error = $state<string | null>(null);
 	let filter = $state<'all' | ModelType>('all');
 	let search = $state('');
+	persistPart(
+		'models',
+		() => ({ filter, search }),
+		(v) => {
+			const s = v as { filter?: 'all' | ModelType; search?: string } | null;
+			if (s?.filter) filter = s.filter;
+			if (typeof s?.search === 'string') search = s.search;
+		}
+	);
 	let sessionToken = $state('');
 
 	// "Add your own" form

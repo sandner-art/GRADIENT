@@ -17,6 +17,7 @@ import base64
 import datetime
 import inspect
 import logging
+import re
 import sys
 import time
 import uuid
@@ -82,27 +83,71 @@ def resolve_seed(seed: int | None) -> int:
     return int(seed) % (2**32)
 
 
+#: few-step samplers for any ε/v-prediction UNet model (SD 1.x/2.x, SDXL): LCM and TCD for
+#: LCM, TCD, Hyper-SD and DMD2 models and LoRAs. diffusers doesn't list them as compatible,
+#: but its own docs load them exactly this way (LCMScheduler.from_config(pipe.scheduler.config)).
+FEW_STEP_SAMPLERS = ("LCMScheduler", "TCDScheduler")
+#: sampler variants with options, as the model cards ask for them: trailing timesteps for
+#: SDXL-Turbo, SDXL-Lightning and Hyper-SD; Karras sigmas for A1111's "DPM++ 2M Karras"
+SAMPLER_VARIANTS = (
+    "EulerDiscreteScheduler(timestep_spacing=trailing)",
+    "EulerAncestralDiscreteScheduler(timestep_spacing=trailing)",
+    "DDIMScheduler(timestep_spacing=trailing)",
+    "DPMSolverMultistepScheduler(use_karras_sigmas=true)",
+)
+_SAMPLER_OPTIONS = {
+    "timestep_spacing": {"leading", "trailing", "linspace"},
+    "use_karras_sigmas": {"true", "false"},
+}
+_SAMPLER_ID = re.compile(r"^\s*([A-Za-z]\w*)\s*(?:\((.*)\))?\s*$")
+
+
+def parse_sampler(sampler_id: str) -> tuple[str, dict[str, Any]]:
+    """'EulerDiscreteScheduler(timestep_spacing=trailing)' -> (class name, config overrides)."""
+    m = _SAMPLER_ID.match(sampler_id or "")
+    if not m:
+        raise ValueError(f"Not a sampler: {sampler_id!r}")
+    name, args = m.group(1), (m.group(2) or "").strip()
+    options: dict[str, Any] = {}
+    for part in filter(None, (a.strip() for a in args.split(","))):
+        key, _, value = (x.strip().strip("'\"") for x in part.partition("="))
+        if key not in _SAMPLER_OPTIONS or value.lower() not in _SAMPLER_OPTIONS[key]:
+            allowed = ", ".join(f"{k}={'/'.join(sorted(v))}" for k, v in _SAMPLER_OPTIONS.items())
+            raise ValueError(f"Sampler option {part!r} isn't supported ({allowed})")
+        value = value.lower()
+        options[key] = value == "true" if value in ("true", "false") else value
+    return name, options
+
+
 def _set_scheduler(pipe, entry: LoadedPipeline, scheduler_id: str | None) -> str:
-    """Switch scheduler (validated against the model's compatible list) or restore the default."""
+    """Switch scheduler (validated against the model's compatible list, options allowed) or
+    restore the default. Always built from the model's default config."""
     import diffusers
 
     if entry.default_scheduler_config is None or getattr(pipe, "scheduler", None) is None:
         return "n/a"
     default_name = entry.default_scheduler_config.get("_class_name", type(pipe.scheduler).__name__)
     target = scheduler_id if scheduler_id and scheduler_id != "Default" else default_name
-    if type(pipe.scheduler).__name__ == target:
-        return target  # schedulers are always rebuilt from the model's default config
-    if target not in compatible_schedulers(entry):
+    name, options = parse_sampler(target)
+    if getattr(pipe, "_gradient_sampler", default_name) == target and (
+        type(pipe.scheduler).__name__ == name
+    ):
+        return target
+    allowed = compatible_schedulers(entry)
+    if name not in {parse_sampler(a)[0] for a in allowed}:
         raise ValueError(
-            f"Scheduler '{target}' is not compatible with {entry.pipeline_class}. "
-            f"Compatible: {', '.join(compatible_schedulers(entry))}"
+            f"Sampler '{name}' is not compatible with {entry.pipeline_class}. "
+            f"Compatible: {', '.join(allowed)}"
         )
-    cls = getattr(diffusers, target)
-    pipe.scheduler = cls.from_config(entry.default_scheduler_config)
+    cls = getattr(diffusers, name)
+    pipe.scheduler = cls.from_config(entry.default_scheduler_config, **options)
+    pipe._gradient_sampler = target
     return target
 
 
 def compatible_schedulers(entry: LoadedPipeline) -> list[str]:
+    """The model's own sampler, those diffusers lists as compatible, and for ε/v-prediction
+    UNet models the few-step samplers (LCM, TCD) and the option variants model cards ask for."""
     import diffusers
 
     name = (entry.default_scheduler_config or {}).get("_class_name")
@@ -110,7 +155,11 @@ def compatible_schedulers(entry: LoadedPipeline) -> list[str]:
         return []
     cls = getattr(diffusers, name, None)
     names = {name} | set(getattr(cls, "_compatibles", []) or [])
-    return sorted(n for n in names if isinstance(n, str) and hasattr(diffusers, n))
+    names = {n for n in names if isinstance(n, str) and hasattr(diffusers, n)}
+    if "DDIMScheduler" in names:  # the DDPM family: ε/v-prediction, not flow matching
+        names |= {n for n in FEW_STEP_SAMPLERS if hasattr(diffusers, n)}
+        names |= {v for v in SAMPLER_VARIANTS if parse_sampler(v)[0] in names}
+    return sorted(names)
 
 
 @contextmanager

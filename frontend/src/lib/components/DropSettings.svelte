@@ -3,6 +3,7 @@
      InvokeAI) and load them, open the Lab tool that made it, or use it as the input image.
      Drop zones of their own (the image-to-image input) keep working: they handle the drop. -->
 <script lang="ts">
+	import DescribeButton from './shared/DescribeButton.svelte';
 	import {
 		itemLabel,
 		labToolOf,
@@ -77,10 +78,19 @@
 		});
 	}
 
+	/** a prompt written by Describe (for pictures without their own) */
+	let described = $state('');
+	$effect(() => {
+		void found;
+		described = '';
+	});
+
 	function exploreAsPicture() {
 		const f = found;
 		if (!f) return;
-		const saved = f.info.source === 'gradient' ? params : {}; // other apps' model names differ
+		// other apps' model names differ: their prompt only, or the description
+		let saved: Record<string, unknown> = f.info.source === 'gradient' ? params : {};
+		if (described.trim()) saved = { ...saved, prompt: described.trim() };
 		void explorePicture(f.url, f.name, saved).finally(() => URL.revokeObjectURL(f.url));
 		found = null;
 	}
@@ -88,8 +98,10 @@
 	function useAsInput() {
 		const f = found;
 		if (!f) return;
+		let settings: Record<string, unknown> = hasParams ? params : {};
+		if (described.trim()) settings = { ...settings, prompt: described.trim() };
 		// keep the object URL until the image is read; close() would revoke it
-		void useAsInitImage(f.url, hasParams ? params : {}).finally(() => URL.revokeObjectURL(f.url));
+		void useAsInitImage(f.url, settings).finally(() => URL.revokeObjectURL(f.url));
 		found = null;
 	}
 </script>
@@ -180,6 +192,26 @@
 				<ul class="{ui.noteBox} list-disc space-y-0.5 pl-6 text-xs">
 					{#each found.info.warnings as w (w)}<li>{w}</li>{/each}
 				</ul>
+			{/if}
+
+			{#if !params.prompt}
+				<div class="space-y-1">
+					<div class="flex items-center justify-between gap-2 text-xs">
+						<span class="text-gray-600 dark:text-gray-300"
+							>No prompt with this picture: a vision model can write one, for <i>Use as input</i>
+							and
+							<i>Explore this picture</i>.</span
+						>
+						<DescribeButton image={() => found?.url ?? null} ondescribed={(t) => (described = t)} />
+					</div>
+					{#if described}
+						<textarea
+							class="{ui.input} text-sm"
+							rows="3"
+							aria-label="Prompt from the description"
+							bind:value={described}></textarea>
+					{/if}
+				</div>
 			{/if}
 
 			<div class="flex flex-wrap gap-2 border-t border-gray-200 pt-3 dark:border-gray-700">

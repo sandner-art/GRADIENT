@@ -5,6 +5,7 @@
      be continued, so the path through the model grows step by step.
      `compact` is the version beside the render forms (no map section, fewer options). -->
 <script lang="ts">
+	import { persistPart } from '#lib/stores/persist.svelte.js';
 	import { onMount } from 'svelte';
 	import BranchViewer from './BranchViewer.svelte';
 	import RegionCanvas from './RegionCanvas.svelte';
@@ -34,6 +35,7 @@
 	import { baseProblem, baseRequest, lab } from '#lib/lab/labState.svelte.js';
 	import * as ui from '#lib/lab/ui.js';
 	import LabImage from './LabImage.svelte';
+	import DescribeButton from '../shared/DescribeButton.svelte';
 	import { downloadBase64, labFileName } from '#lib/labFiles.js';
 	import { explorePicture, goTo, notify, useAsInitImage } from '#lib/stores/ui.svelte.js';
 	import type { ExploreBranch, ExploreBranchSpec, LocalModel } from '#lib/types.js';
@@ -87,11 +89,28 @@
 		}
 	}
 
+	/** where branches after a move start: [share of the run, structure kept] */
+	const MOVE_STARTS: Record<string, [number, number, string]> = {
+		anchored: [0.25, 16, 'anchored: from 25 %, broad layout kept'],
+		close: [0.45, 8, 'close: from 45 %, shapes kept'],
+		free: [0, 0, 'free: from noise, nothing kept']
+	};
+	let moveStart = $state('anchored');
+
 	async function move(m: CameraMove) {
-		if (await cameraMove(m)) {
-			lockLow = 0; // new content: nothing to keep
+		const [at, lock] = MOVE_STARTS[moveStart] ?? MOVE_STARTS.anchored;
+		if (await cameraMove(m, at)) {
+			lockLow = lock;
 			variations = Math.max(variations, 4);
 		}
+	}
+
+	/** Download an image the Explorer shows (PNG; renders carry their settings). */
+	function saveImage(b64: string, map: string, item?: string | null) {
+		downloadBase64(
+			b64,
+			labFileName({ tool: 'explore', map, item, seed: start?.seed, model: lab.base.model_id })
+		);
 	}
 
 	async function savePanorama() {
@@ -356,6 +375,64 @@
 	const maxChange = $derived(
 		Math.max(1e-9, ...(explore.branches?.branches.map((b) => b.change ?? 0) ?? [0]))
 	);
+
+	// the Explorer's own settings stay across restarts (its place is kept with the session)
+	// svelte-ignore state_referenced_locally
+	persistPart(
+		compact ? 'explorer.compact' : 'explorer',
+		() => ({
+			numSteps,
+			perStep,
+			variations,
+			featureModel,
+			method,
+			mixWeight,
+			loraWeights,
+			lockLow,
+			zoomContext,
+			panAmount,
+			moveStart,
+			upscaleFactor,
+			upscaleDetail,
+			aperture,
+			depthOfField,
+			useDepth,
+			depthModel,
+			guidanceIn,
+			guidanceOut
+		}),
+		(v) => {
+			const s = v as Record<string, unknown> | null;
+			if (!s) return;
+			const num = (k: string, set: (n: number) => void) => {
+				if (typeof s[k] === 'number') set(s[k] as number);
+			};
+			num('numSteps', (n) => (numSteps = n));
+			num('perStep', (n) => (perStep = n));
+			num('variations', (n) => (variations = n));
+			num('mixWeight', (n) => (mixWeight = n));
+			num('lockLow', (n) => (lockLow = n));
+			num('zoomContext', (n) => (zoomContext = n));
+			num('panAmount', (n) => (panAmount = n));
+			num('upscaleFactor', (n) => (upscaleFactor = n));
+			num('upscaleDetail', (n) => (upscaleDetail = n));
+			num('aperture', (n) => (aperture = n));
+			num('depthOfField', (n) => (depthOfField = n));
+			if (typeof s.featureModel === 'string' || s.featureModel === null)
+				featureModel = s.featureModel as string | null;
+			if (s.method === 'auto' || s.method === 'attention' || s.method === 'ablation')
+				method = s.method;
+			if (typeof s.loraWeights === 'string') loraWeights = s.loraWeights;
+			if (typeof s.moveStart === 'string' && s.moveStart in MOVE_STARTS) moveStart = s.moveStart;
+			if (typeof s.useDepth === 'boolean') useDepth = s.useDepth;
+			if (typeof s.depthModel === 'string' || s.depthModel === null)
+				depthModel = s.depthModel as string | null;
+			if (typeof s.guidanceIn === 'number' || s.guidanceIn === null)
+				guidanceIn = s.guidanceIn as number | null;
+			if (typeof s.guidanceOut === 'number' || s.guidanceOut === null)
+				guidanceOut = s.guidanceOut as number | null;
+		}
+	);
 </script>
 
 <div class="space-y-4">
@@ -393,8 +470,14 @@
 
 	{#if session && !start && !busy}
 		<div class={ui.card}>
-			<p class={ui.muted}>Exploring {session.source}.</p>
-			<button type="button" class="{ui.secondaryButton} mt-2" onclick={loadImage}>Render it</button>
+			<p class={ui.muted}>
+				Exploring {session.source}{session.path.length
+					? ` · ${session.path.length} branch${session.path.length > 1 ? 'es' : ''} along its path`
+					: ''}{explore.zooms.length ? ' · zoomed in' : ''}.
+			</p>
+			<button type="button" class="{ui.primaryButton} mt-2" onclick={() => loadImage()}
+				>{session.source_image_base64 ? 'Resume' : 'Resume (renders it again)'}</button
+			>
 		</div>
 	{/if}
 
@@ -441,6 +524,13 @@
 			/>
 
 			<div class="flex flex-wrap items-center gap-3 text-xs">
+				<button
+					type="button"
+					class="text-indigo-600 hover:underline dark:text-indigo-400"
+					title="Download this image (PNG)"
+					onclick={() => saveImage(start.image_base64, 'image', session.source)}
+					>↓ Save this image</button
+				>
 				<label class="flex items-center gap-1 text-gray-600 dark:text-gray-300"
 					>Overlay
 					<select class={ui.sized(ui.smallInput, 'w-44')} bind:value={overlayChoice}>
@@ -464,16 +554,23 @@
 			</div>
 			{#if start.note}<p class={ui.help}>{start.note}</p>{/if}
 			{#if session.source_image_base64}
-				<label class="block text-xs text-gray-600 dark:text-gray-300"
-					>Prompt for the new parts (describe the picture; changing it starts again from the
-					picture)
-					<input
-						class={ui.smallInput}
-						value={session.base_request.prompt}
+				<div class="flex items-end gap-2">
+					<label class="block flex-1 text-xs text-gray-600 dark:text-gray-300"
+						>Prompt for the new parts (describe the picture; changing it starts again from the
+						picture)
+						<input
+							class={ui.smallInput}
+							value={session.base_request.prompt}
+							disabled={busy}
+							onchange={(e) => setPicturePrompt((e.currentTarget as HTMLInputElement).value)}
+						/>
+					</label>
+					<DescribeButton
 						disabled={busy}
-						onchange={(e) => setPicturePrompt((e.currentTarget as HTMLInputElement).value)}
+						image={() => session.source_image_base64 ?? start.image_base64}
+						ondescribed={(text) => setPicturePrompt(text)}
 					/>
-				</label>
+				</div>
 				<p class={ui.help}>
 					A picture: its steps are made from it, not rendered, so branches keep every pixel outside
 					the region.
@@ -865,6 +962,12 @@
 							if (b) void useAsInput(b);
 						}}
 						onpaste={zoom ? (i) => void paste(branchAt(i)) : undefined}
+						onsave={(i) => {
+							const b = branchAt(i);
+							const ref = explore.branches?.reference_image_base64;
+							if (b) saveImage(b.image_base64, 'branch', b.label);
+							else if (ref) saveImage(ref, 'image', session?.source);
+						}}
 					/>
 				{:else}
 					<button
@@ -1065,9 +1168,14 @@
 			<div class="{ui.card} space-y-3">
 				<h3 class="font-semibold">5 · Pan and zoom out</h3>
 				<p class={ui.help}>
-					Move the view: the kept part stays exactly, the new part and a ring along the seam are
-					marked to generate from step 0. Render branches, compare (each shows its <i>seam</i>:
-					about 1 = invisible), and <b>Continue from here</b> on the best one. Pans build a panorama.
+					Move the view: the kept part stays exactly; the new part (pre-filled with a smooth
+					continuation of the kept one) and a ring along the seam are marked. <b>Start</b> sets
+					where branches begin: <i>anchored</i> lets the pre-fill set the layout, so the model
+					continues the picture instead of composing a new one around it; <i>free</i> starts from
+					noise. Describe what the new part should show in the prompt above. Render branches,
+					compare (each shows its
+					<i>seam</i>: about 1 = invisible), and <b>Continue from here</b> on the best one. Pans build
+					a panorama.
 				</p>
 				<div class="flex flex-wrap items-end gap-3">
 					<div class="flex items-center gap-1" role="group" aria-label="Pan">
@@ -1083,6 +1191,14 @@
 							>
 						{/each}
 					</div>
+					<label class="text-xs"
+						>Start
+						<select class={ui.sized(ui.smallInput, 'w-64')} bind:value={moveStart}>
+							{#each Object.entries(MOVE_STARTS) as [key, [, , text]] (key)}<option value={key}
+									>{text}</option
+								>{/each}
+						</select>
+					</label>
 					<label class="text-xs"
 						>By
 						<select class={ui.sized(ui.smallInput, 'w-20')} bind:value={panAmount}>
