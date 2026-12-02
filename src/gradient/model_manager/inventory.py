@@ -59,6 +59,8 @@ def _classify(item: Path, model_type: str) -> str | None:
             return "diffusers"
         if model_type == "vision" and (item / "config.json").is_file():
             return "directory"
+        if model_type == "vision" and (item / "model_index.json").is_file():
+            return "diffusers"  # a vision pipeline (Marigold)
     return None
 
 

@@ -177,3 +177,34 @@ def test_embedding_and_style_profiles(client, tiny_sd, workspace):
             assert any("need a vision model" in n for n in notes)
     finally:
         style_file.unlink()
+
+
+def test_profiles_side_by_side(client):
+    import json as _json
+
+    made = []
+    for name, card in (
+        (
+            "Profile A",
+            {"model": "a", "cfg_stable": [4, 7], "steps_enough": {"median": 20, "max": 28}},
+        ),
+        ("Profile B", {"kind": "lora", "name": "ink", "model": "a", "working_range": "0.4 to 1.1"}),
+    ):
+        exp = client.post("/api/v1/experiments", json={"name": name, "activate": False}).json()
+        made.append(exp["uuid"])
+        r = client.post(
+            f"/api/v1/experiments/{exp['uuid']}/files",
+            params={"name": "profile.json"},
+            content=_json.dumps({"card": card}).encode(),
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        assert r.status_code == 200, r.text
+    plain = client.post(
+        "/api/v1/experiments", json={"name": "No profile", "activate": False}
+    ).json()
+    found = {p["uuid"]: p for p in client.get("/api/v1/experiments/profiles").json()}
+    assert found[made[0]]["kind"] == "model" and found[made[0]]["card"]["cfg_stable"] == [4, 7]
+    assert found[made[1]]["kind"] == "adapter" and found[made[1]]["name"] == "Profile B"
+    assert plain["uuid"] not in found
+    for uuid in [*made, plain["uuid"]]:
+        client.delete(f"/api/v1/experiments/{uuid}")

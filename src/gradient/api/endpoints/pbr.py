@@ -24,9 +24,10 @@ class MapsRequest(BaseModel):
     image_base64: str | None = Field(default=None, description="Or an image (base64 or data URL)")
     name: str | None = Field(default=None, description="File name stem (default: the image's)")
     model: str = Field(default="auto", description="PBR network in <models>/pbr/, or auto")
-    method: Literal["hybrid", "network", "classical"] = Field(
+    method: Literal["hybrid", "network", "classical", "marigold"] = Field(
         default="hybrid",
-        description="hybrid: network normals plus the picture's fine detail (default); network: "
+        description="marigold: Marigold's normals, albedo, roughness and metallic (models/vision); "
+        "hybrid: network normals plus the picture's fine detail (default); network: "
         "the network's normals alone; classical: no network",
     )
     seamless: Literal["auto", "none", "x", "y", "xy"] = Field(
@@ -77,7 +78,14 @@ async def pbr_models():
         "default": maps.default_net(),
         "available": maps.known_nets(),
         "source": maps.REPO,
+        "marigold": await asyncio.to_thread(marigold_installed),
     }
+
+
+def marigold_installed() -> dict[str, list[str]]:
+    from gradient.ai.pbr.marigold import installed
+
+    return installed()
 
 
 class NetDownload(BaseModel):

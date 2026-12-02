@@ -28,6 +28,7 @@
 	import { fileUrl } from '#lib/scripts.js';
 	import ScriptRunner from './ScriptRunner.svelte';
 	import ScriptRuns from './ScriptRuns.svelte';
+	import ProfileCompare from './ProfileCompare.svelte';
 
 	interface Props {
 		/** show an experiment's images (or one run's) in the gallery */
@@ -46,6 +47,7 @@
 	let notes = $state('');
 	let confirmForget = $state<string | null>(null);
 	let showDone = $state(false);
+	let compareOpen = $state(false);
 	let fileInput = $state<HTMLInputElement | null>(null);
 	let scriptVersion = $state(0);
 	let viewing = $state<{ name: string; text: string } | null>(null);
@@ -283,6 +285,14 @@
 		<div class="mt-3">
 			<ScriptRunner experiment={null} onstarted={(r) => scriptStarted(r.experiment)} />
 		</div>
+	</details>
+
+	<details class={ui.card} bind:open={compareOpen}>
+		<summary class="cursor-pointer text-sm font-medium">Compare profiles…</summary>
+		<p class="{ui.help} mt-1">
+			The profile cards of model, LoRA, embedding and style profiles side by side.
+		</p>
+		{#if compareOpen}<div class="mt-3"><ProfileCompare /></div>{/if}
 	</details>
 
 	{#if error}<div class={ui.errorBox} role="alert">{error}</div>{/if}

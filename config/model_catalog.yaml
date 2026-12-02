@@ -1475,6 +1475,56 @@ models:
     verified: false
     notes: "Apache-2.0. Size is approximate. The OWLv2 path is the tested one; Grounding DINO uses transformers' own post-processing."
 
+  - id: marigold-normals-v1-1
+    name: "Marigold Normals v1.1"
+    type: vision
+    family: marigold
+    source: huggingface
+    repo_id: prs-eth/marigold-normals-v1-1
+    revision: main
+    files: null
+    allow_patterns: ["model_index.json", "scheduler/*", "tokenizer/*", "*/config.json", "*.fp16.safetensors"]
+    ignore_patterns: null
+    variant: fp16
+    torch_dtype: float16
+    gated: false
+    license: openrail++
+    size_gb: 2.6
+    min_vram_gb: 4
+    pipeline: MarigoldNormalsPipeline
+    base_model_family: null
+    defaults: null
+    tags: [vision, pbr, maps]
+    description: "Diffusion-based surface normals (ETH Zürich, fine-tuned SD 2): the Maps view's Marigold method uses them for the normal and height maps."
+    homepage: https://huggingface.co/prs-eth/marigold-normals-v1-1
+    verified: false
+    notes: "CreativeML Open RAIL++-M. Size is approximate (fp16). 4 steps by default; the Maps view adds the picture's fine detail as with Hybrid."
+
+  - id: marigold-iid-appearance-v1-1
+    name: "Marigold IID Appearance v1.1"
+    type: vision
+    family: marigold
+    source: huggingface
+    repo_id: prs-eth/marigold-iid-appearance-v1-1
+    revision: main
+    files: null
+    allow_patterns: ["model_index.json", "scheduler/*", "tokenizer/*", "*/config.json", "*.fp16.safetensors"]
+    ignore_patterns: null
+    variant: fp16
+    torch_dtype: float16
+    gated: false
+    license: openrail++
+    size_gb: 2.6
+    min_vram_gb: 4
+    pipeline: MarigoldIntrinsicsPipeline
+    base_model_family: null
+    defaults: null
+    tags: [vision, pbr, maps]
+    description: "Intrinsic image decomposition: albedo, roughness and metallicity, for the Maps view's Marigold method."
+    homepage: https://huggingface.co/prs-eth/marigold-iid-appearance-v1-1
+    verified: false
+    notes: "CreativeML Open RAIL++-M. Size is approximate (fp16). Trained on indoor scenes (InteriorVerse): materials of textures are a first guess."
+
   - id: smolvlm2-2b
     name: "SmolVLM2 2.2B Instruct"
     type: vision

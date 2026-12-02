@@ -43,6 +43,13 @@ async def list_experiments():
     return await ex.list_experiments()
 
 
+@router.get("/experiments/profiles", summary="Profile cards of all experiments, to compare")
+async def list_profiles():
+    """Experiments whose files hold a profile card (model, LoRA, embedding or style profile):
+    `uuid`, `name`, `updated`, `kind` and the `card`."""
+    return await ex.profiles()
+
+
 @router.post("/experiments", summary="Start an experiment (active by default)")
 async def create_experiment(body: ExperimentCreate = Body(...)):
     try:

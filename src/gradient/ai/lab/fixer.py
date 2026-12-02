@@ -55,6 +55,8 @@ from .models import (
     FixOrbitResponse,
     FixPasteRequest,
     FixPasteResponse,
+    FixRollRequest,
+    FixRollResponse,
     FixUpscaleRequest,
     FixUpscaleResponse,
     FixZoomRequest,
@@ -535,4 +537,45 @@ def orbit(request: FixOrbitRequest) -> FixOrbitResponse:
         depth_model=model_name,
         holes=round(float(holes.mean()), 4),
         max_shift=round(float(max(np.abs(dx).max(), np.abs(dy).max())), 2),
+    )
+
+
+def tile_seams(img: Image.Image) -> dict[str, float]:
+    """Seam scores of a (meant to be) seamless image, as the Tile view's: the luma jump across
+    the wrap edge against the steps right next to it (two on each side). 1 = no seam."""
+    a = np.asarray(img.convert("RGB"), np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
+
+    def ratio(m: np.ndarray) -> float:  # wrap between the last and the first column
+        wrap = np.abs(m[:, 0] - m[:, -1]).sum()
+        near = sum(
+            np.abs(m[:, (d + 1) % m.shape[1]] - m[:, d % m.shape[1]]).sum() for d in (-3, -2, 0, 1)
+        )
+        step = near / 4
+        return round(float(wrap / step), 3) if step > 1e-6 else (1.0 if wrap <= 1e-6 else 99.0)
+
+    return {"x": ratio(a), "y": ratio(a.T)}
+
+
+def roll(request: FixRollRequest) -> FixRollResponse:
+    """Shift by half (each chosen axis): the wrap edges meet in the middle, marked to draw."""
+    img = _image(request.image_base64)
+    w, h = img.size
+    a = np.asarray(img)
+    dx, dy = (w // 2 if request.x else 0), (h // 2 if request.y else 0)
+    shifted = np.roll(a, (dy, dx), axis=(0, 1))
+    mask = None
+    if request.mark and (dx or dy):
+        band = request.band or max(8, min(w, h) // 24)
+        m = np.zeros((h, w), np.float32)
+        if dx:
+            m[:, max(0, dx - band // 2) : dx + (band + 1) // 2] = 1
+        if dy:
+            m[max(0, dy - band // 2) : dy + (band + 1) // 2, :] = 1
+        mask = _mask_png(m)
+    return FixRollResponse(
+        image_base64=to_b64(Image.fromarray(shifted, "RGB")),
+        mask_base64=mask,
+        width=w,
+        height=h,
+        seams=tile_seams(img),
     )

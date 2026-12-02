@@ -300,3 +300,62 @@ def tiny_detector(workspace):
             tokenizer=tokenizer,
         ).save_pretrained(target)
     return "owl-tiny"
+
+
+@pytest.fixture(scope="session")
+def tiny_marigold(workspace, tiny_sd_source):
+    """Tiny random Marigold Normals and IID Appearance pipelines (tiny-sd's VAE, text encoder
+    and tokenizer; UNets with the wider inputs) in models/vision."""
+    import torch
+    from diffusers import (
+        AutoencoderKL,
+        DDIMScheduler,
+        MarigoldIntrinsicsPipeline,
+        MarigoldNormalsPipeline,
+        UNet2DConditionModel,
+    )
+    from transformers import CLIPTextModel, CLIPTokenizer
+
+    src = tiny_sd_source
+    names = {}
+    for kind, targets in (("normals", 1), ("intrinsics", 2)):
+        name = f"marigold-{kind}-tiny"
+        target = workspace / "models" / "vision" / name
+        names[kind] = name
+        if (target / "model_index.json").is_file():
+            continue
+        torch.manual_seed(3)
+        cfg = dict(UNet2DConditionModel.load_config(src / "unet"))
+        cfg.update(in_channels=4 + 4 * targets, out_channels=4 * targets)
+        parts = {
+            "unet": UNet2DConditionModel.from_config(cfg),
+            "vae": AutoencoderKL.from_pretrained(src / "vae"),
+            "scheduler": DDIMScheduler(timestep_spacing="trailing", prediction_type="v_prediction"),
+            "text_encoder": CLIPTextModel.from_pretrained(src / "text_encoder"),
+            "tokenizer": CLIPTokenizer.from_pretrained(src / "tokenizer"),
+        }
+        if kind == "normals":
+            pipe = MarigoldNormalsPipeline(
+                **parts, prediction_type="normals", default_denoising_steps=2,
+                default_processing_resolution=64,
+            )  # fmt: skip
+        else:
+            pipe = MarigoldIntrinsicsPipeline(
+                **parts,
+                prediction_type="intrinsics",
+                target_properties={
+                    "target_names": ["albedo", "material"],
+                    "albedo": {
+                        "prediction_space": "linear",
+                        "sub_target_names": [None, None, None],
+                    },
+                    "material": {
+                        "prediction_space": "linear",
+                        "sub_target_names": ["roughness", "metallicity", None],
+                    },
+                },
+                default_denoising_steps=2,
+                default_processing_resolution=64,
+            )
+        pipe.save_pretrained(target)
+    return names

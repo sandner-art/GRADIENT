@@ -3,8 +3,23 @@
      middle) with seam scores, to check a seamless texture before using it. -->
 <script lang="ts">
 	import { persistPart } from '#lib/stores/persist.svelte.js';
-	import { imageUrl } from '#lib/gallery/api.js';
+	import { getOutput, imageUrl } from '#lib/gallery/api.js';
 	import { seamScores, seamVerdict } from '#lib/tiling.js';
+	import { shiftSeams } from '#lib/lab/explore.svelte.js';
+	import { explorePicture } from '#lib/stores/ui.svelte.js';
+
+	/** the texture in the Explorer, shifted by half with its seams marked to redraw */
+	async function repair() {
+		if (id === null) return;
+		let params: Record<string, unknown> = {};
+		try {
+			params = (await getOutput(id)).parameters ?? {};
+		} catch {
+			/* the Lab's settings guide it */
+		}
+		await explorePicture(imageUrl(id), `seams of #${id}`, params);
+		await shiftSeams();
+	}
 
 	let { id }: { id: number | null } = $props();
 
@@ -84,6 +99,14 @@
 						scores.y
 					)})</span
 				>
+				{#if scores.x > 1.3 || scores.y > 1.3}
+					<button
+						type="button"
+						class="text-indigo-600 hover:underline dark:text-indigo-400"
+						title="Opens it in the Lab's Explorer shifted by half, the seams marked: branch or redraw them, Continue from here, then Shift back ½"
+						onclick={repair}>Repair the seams</button
+					>
+				{/if}
 			{/if}
 		</div>
 		{#if view === 'repeat'}

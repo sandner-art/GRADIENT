@@ -18,6 +18,7 @@ import type {
 	FixAutoResponse,
 	FixCanvasResponse,
 	FixOrbitResponse,
+	FixRollResponse,
 	FixPasteResponse,
 	FixUpscaleResponse,
 	FixZoomResponse,
@@ -68,6 +69,8 @@ export const explore = $state<{
 	/** depth that came with the picture (a PBR set's height map; white = near), used by
 	 *  Refocus and Turn instead of a depth model */
 	depth: { image: string; label: string } | null;
+	/** the picture is a seamless texture shifted by half (its seams in the middle) */
+	seamShift: { x: boolean; y: boolean; seams: { x: number; y: number } } | null;
 	/** the latest Auto fix: what it chose per region */
 	autofix: FixAutoResponse | null;
 	start: ExploreStartResponse | null;
@@ -88,6 +91,7 @@ export const explore = $state<{
 	found: null,
 	autofix: null,
 	depth: null,
+	seamShift: null,
 	start: null,
 	mask: null,
 	map: null,
@@ -166,6 +170,7 @@ export function openSession(session: ExploreSession) {
 	explore.found = null;
 	explore.autofix = null;
 	explore.depth = null;
+	explore.seamShift = null;
 	clearResults();
 	explore.step = 0;
 }
@@ -264,7 +269,7 @@ export async function continueFrom(branch: ExploreBranch) {
 	const s = explore.session;
 	if (!s) return;
 	if (branch.op.kind === 'redraw') {
-		const { zooms, panorama, depth } = explore;
+		const { zooms, panorama, depth, seamShift } = explore;
 		const mask = explore.mask;
 		const w = s.base_request.width ?? 512;
 		const h = s.base_request.height ?? 512;
@@ -279,6 +284,7 @@ export async function continueFrom(branch: ExploreBranch) {
 		explore.zooms = zooms;
 		explore.panorama = panorama;
 		explore.depth = depth; // same view: its depth still fits
+		explore.seamShift = seamShift;
 		explore.mask = mask;
 		await loadImage();
 		return;
@@ -615,6 +621,37 @@ export async function turnView(
 	const ok = await loadImage();
 	const steps = explore.start?.steps ?? 1;
 	explore.step = Math.min(steps - 1, Math.round(steps * startAt));
+	return ok;
+}
+
+/**
+ * Seam repair for a seamless texture: shift it by half (on the axes it tiles) so its wrap
+ * edges meet in the middle, marked to redraw; branch or redraw there, Continue, then shift
+ * back. With the render's Tiling the branches stay seamless themselves.
+ */
+export async function shiftSeams(back = false): Promise<boolean> {
+	const s = explore.session;
+	const start = explore.start;
+	if (!s || !start) return false;
+	const t = back ? explore.seamShift : null;
+	const tiling = s.base_request.tiling ?? 'none';
+	const x = t ? t.x : tiling !== 'y';
+	const y = t ? t.y : tiling !== 'x';
+	const res = await run(back ? 'Shifting back…' : 'Shifting by half…', () =>
+		post<FixRollResponse>('/lab/fix/roll', { image_base64: start.image_base64, x, y, mark: !back })
+	);
+	if (!res) return false;
+	const view = `data:image/png;base64,${res.image_base64}`;
+	const longest = Math.max(res.width, res.height);
+	const source = back ? `seams back · ${s.source}` : `seams in the middle · ${s.source}`;
+	openPicture(view, res.width, res.height, s.base_request, source, longest);
+	explore.seamShift = back ? null : { x, y, seams: res.seams };
+	explore.mask = res.mask_base64;
+	const ok = await loadImage();
+	if (!back) {
+		const steps = explore.start?.steps ?? 1;
+		explore.step = Math.min(steps - 1, Math.round(steps * 0.45)); // keep the layout, new detail
+	}
 	return ok;
 }
 

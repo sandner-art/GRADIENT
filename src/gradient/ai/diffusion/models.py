@@ -79,6 +79,25 @@ class ModulationLane(BaseModel):
 # --- Base Diffusion Task Model ---
 
 
+class RegionPrompt(BaseModel):
+    """A prompt of its own for a part of the image (SD 1.x/2.x and SDXL)."""
+
+    prompt: str = Field(..., min_length=1, max_length=2000)
+    box: list[float] = Field(
+        ..., min_length=4, max_length=4, description="[x0, y0, x1, y1] as fractions of the image"
+    )
+    weight: float = Field(default=1.0, gt=0, le=1, description="How much the region's prompt rules")
+    feather: float = Field(default=0.08, ge=0, le=0.5, description="Soft edge, share of the side")
+
+    @field_validator("box")
+    @classmethod
+    def _box(cls, v: list[float]) -> list[float]:
+        x0, y0, x1, y1 = (min(1.0, max(0.0, float(c))) for c in v)
+        if x1 <= x0 or y1 <= y0:
+            raise ValueError("A region's box needs x1 > x0 and y1 > y0")
+        return [x0, y0, x1, y1]
+
+
 class DiffusionTaskBase(BaseModel):
     """Base model for common diffusion parameters."""
 
@@ -119,6 +138,11 @@ class DiffusionTaskBase(BaseModel):
             "Add the styles only from this fraction of the steps (prompt editing; SD 1.x/2.x "
             "and SDXL), so the composition comes from the prompt alone"
         ),
+    )
+    regions: list[RegionPrompt] = Field(
+        default_factory=list,
+        max_length=8,
+        description="Regional prompts: a prompt for a box of the image (SD 1.x/2.x, SDXL)",
     )
     tiling: Literal["none", "x", "y", "xy"] = Field(
         default="none",

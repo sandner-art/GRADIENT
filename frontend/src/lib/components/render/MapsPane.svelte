@@ -135,10 +135,17 @@
 		busy = true;
 		try {
 			const classical = network === 'classical';
+			const marigold = network === 'marigold';
 			const result = await makeMaps({
 				output_id: target,
-				model: classical ? 'auto' : network,
-				method: classical ? 'classical' : networkOnly ? 'network' : 'hybrid',
+				model: classical || marigold ? 'auto' : network,
+				method: marigold
+					? 'marigold'
+					: classical
+						? 'classical'
+						: networkOnly
+							? 'network'
+							: 'hybrid',
 				seamless,
 				detail,
 				strength
@@ -461,10 +468,20 @@
 					{#each models?.models ?? [] as m (m.name)}
 						<option value={m.name}>{m.name}</option>
 					{/each}
+					{#if models?.marigold && (models.marigold.normals.length || models.marigold.intrinsics.length)}
+						<option value="marigold"
+							>Marigold ({[
+								models.marigold.normals.length ? 'normals' : '',
+								models.marigold.intrinsics.length ? 'materials' : ''
+							]
+								.filter(Boolean)
+								.join(' + ')})</option
+						>
+					{/if}
 					<option value="classical">Classical (no network)</option>
 				</select></label
 			>
-			{#if network !== 'classical'}
+			{#if network !== 'classical' && network !== 'marigold'}
 				<label
 					class="flex items-center gap-1"
 					title="The network's normals without the picture's fine detail"
@@ -484,7 +501,7 @@
 					<option value="xy">Both ways</option>
 				</select></label
 			>
-			{#if network !== 'classical' && !networkOnly}
+			{#if network !== 'classical' && (network === 'marigold' || !networkOnly)}
 				<label
 					class="flex flex-col gap-0.5"
 					title="How much of the picture's fine detail goes into the normals"

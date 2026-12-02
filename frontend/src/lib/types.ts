@@ -18,6 +18,8 @@ export interface DiffusionTaskBase {
 	style_position?: 'template' | 'before' | 'after' | 'chunk' | 'blocks';
 	style_start?: number;
 	tiling?: 'none' | 'x' | 'y' | 'xy';
+	/** regional prompts (SD 1.x/2.x, SDXL) */
+	regions?: RegionPrompt[] | null;
 	height?: number;
 	width?: number;
 	num_inference_steps?: number;
@@ -34,6 +36,14 @@ export interface DiffusionTaskBase {
 	quantization?: string | null;
 	modulation?: ModulationLane[] | null;
 	// vae_id?: string | null; // Add when ready
+}
+
+/** A prompt for a box of the image: [x0, y0, x1, y1] as fractions. */
+export interface RegionPrompt {
+	prompt: string;
+	box: number[];
+	weight?: number;
+	feather?: number;
 }
 
 export interface LoRAParameter {
@@ -784,6 +794,15 @@ export interface RefocusResponse {
 	note: string | null;
 	parameters: Record<string, unknown>;
 	performance_ms: number;
+}
+
+/** A seamless texture shifted by half: the seams in the middle, marked to redraw. */
+export interface FixRollResponse {
+	image_base64: string;
+	mask_base64: string | null;
+	width: number;
+	height: number;
+	seams: { x: number; y: number };
 }
 
 /** Turn the view by depth: the new view (hidden parts pre-filled) and what to draw. */

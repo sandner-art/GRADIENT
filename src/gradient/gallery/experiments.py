@@ -213,6 +213,33 @@ async def list_experiments() -> dict[str, Any]:
     }
 
 
+async def profiles() -> list[dict[str, Any]]:
+    """Every experiment with a profile card (files/profile.json, written by the model and
+    LoRA/embedding/style profiles), newest first: its name and card, to compare side by side."""
+    async with get_db_session() as db:
+        items = (await db.scalars(select(Experiment).order_by(Experiment.updated.desc()))).all()
+        found = [(e.uuid, e.name, e.slug, _iso(e.updated)) for e in items]
+
+    def read() -> list[dict[str, Any]]:
+        out = []
+        for exp_uuid, name, slug, updated in found:
+            path = experiments_dir() / slug / "files" / "profile.json"
+            if not path.is_file():
+                continue
+            try:
+                card = json.loads(path.read_text(encoding="utf-8")).get("card")
+            except (OSError, ValueError, AttributeError):
+                continue
+            if isinstance(card, dict):
+                kind = "adapter" if "kind" in card or "adapter" in card else "model"
+                out.append(
+                    {"uuid": exp_uuid, "name": name, "updated": updated, "kind": kind, "card": card}
+                )
+        return out
+
+    return await asyncio.to_thread(read)
+
+
 async def get_experiment(exp_uuid: str, log_limit: int = 300) -> dict[str, Any]:
     async with get_db_session() as db:
         e = await _get(db, exp_uuid)

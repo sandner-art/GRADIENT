@@ -50,6 +50,15 @@
 - Relighting on the server: `POST /pbr/relight` (a set, its albedo or the picture, a preset or any lights; lamps wrap across the set's seamless edges) and `GET /pbr/relight/presets`, the same lighting as the lit preview.
 - Image-to-image whose strength runs no step (strength × steps below 1) says so instead of failing in the pipeline.
 
+### Regional prompts
+- **Regions** under the prompt: up to eight boxes with their own prompts and weights, drawn on a frame. Each region's prompt rules its (feathered) box at every step, the main prompt the rest; one picture, not a collage. SD 1.x/2.x and SDXL (pooled prompts per region); other models report `regions_applied: false`. Request field `regions` (`prompt`, `box` as fractions, `weight`, `feather`).
+
+### Seams, profiles, Marigold, Unity
+- **Tile seam repair**: the Tile view's *Repair the seams* opens a texture in the Explorer shifted by half with the seams marked; redraw them, then *Shift back ½*. `POST /lab/fix/roll` (with the seam scores).
+- **Compare profiles…**: model, LoRA, embedding and style profile cards side by side (`GET /experiments/profiles`).
+- **Marigold** as a map method: Marigold Normals v1.1 and IID Appearance v1.1 (albedo, roughness, metallic), new in the catalog (Models → Vision); `method: "marigold"`, listed in `GET /pbr/models` (`marigold`).
+- **GRADIENT as a Unity backend**: [docs/unity.md](docs/unity.md) and a sample editor script, `integrations/unity/GradientBackend.cs` (render a seamless texture and its maps on GRADIENT, or maps for selected textures, saved under the Texture Map Generator's names).
+
 ### Sizes
 - **512×768** among the size presets, and **★ Recommended for …**: the sizes the model's family was trained for, shown in green beside the presets (a note when the current size isn't one of them). The list is `config/resolutions.yaml`, easy to extend: families, aliases (`like`), and name patterns for checkpoints with no family.
 
@@ -71,6 +80,7 @@
 
 ### API
 - `POST /lab/fix/detect`, `POST /lab/fix/auto`, `GET /lab/detectors`, `GET /system/resolutions`.
+- `POST /lab/fix/roll`, `GET /experiments/profiles`; requests take `regions`; `POST /pbr/maps` takes `method: "marigold"`.
 - `POST /lab/fix/orbit` (turn the view by depth); `/lab/fix/refocus` takes `depth_base64` (a given depth, e.g. a height map) and `depth_label`; `POST /pbr/relight`, `GET /pbr/relight/presets`.
 - `POST /lab/fix/redraw` (branches from another model), `GET /lab/redraw-models`; `/lab/fix/auto` takes `redraw_model` and `redraw_strength`.
 - `POST /lab/fix/zoom`, `/lab/fix/paste`, `/lab/fix/upscale`, `/lab/fix/canvas`, `/lab/fix/refocus` and `GET /lab/depth-models`; branches report `sharpness` and `seam`, and take `guidance_inside` / `guidance_outside`. Lab runs no longer store their input pictures in the run's settings.

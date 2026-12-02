@@ -226,11 +226,18 @@ def compute_maps(
     wrap: tuple[bool, bool] = (False, False),
     detail: float = 0.35,
     method: str = "hybrid",
+    marigold: dict | None = None,
 ) -> dict:
     """img (H,W,3) float sRGB 0..1 -> float maps: normal (unit, OpenGL), slopes p q, height (px),
-    albedo, ao, curvature (-1..1), glow (0..1), and with a property network rough, metal, light."""
+    albedo, ao, curvature (-1..1), glow (0..1), and with a property network rough, metal, light.
+    `marigold` (marigold.predict) gives the normals, albedo, roughness and metallic instead."""
     out: dict = {}
-    if net is not None:
+    if marigold is not None and "normal" in marigold:
+        p, q, z = C.hybrid_slopes(
+            img, *C.normal_to_slopes(marigold["normal"]), detail=detail, wrap=wrap
+        )
+        out["glow"] = C.glow_mask(img, wrap)
+    elif net is not None:
         o = predict_all(net, img, wrap)
         if method == "network":
             p, q = C.normal_to_slopes(o["normal"])
@@ -253,6 +260,12 @@ def compute_maps(
         out["glow"] = C.glow_mask(img, wrap)
     if not all(wrap):
         z = C.remove_tilt(z, wrap)
+    if marigold is not None:
+        if "albedo" in marigold:
+            out["albedo"] = np.clip(marigold["albedo"], 0, 1)
+        if "rough" in marigold or "metal" in marigold:
+            zero = np.zeros(img.shape[:2], np.float32)
+            out.update(rough=marigold.get("rough", zero + 0.6), metal=marigold.get("metal", zero))
     if "ao" not in out:
         out["ao"] = C.ao_from_height(z, wrap)
     if "curvature" not in out:
@@ -376,7 +389,18 @@ def make_maps(
 
     net_name = None
     net = None
-    if method != "classical":
+    mg = None
+    if method == "marigold":
+        from . import marigold
+
+        mg = marigold.predict(img)
+        net_name = " + ".join(mg["models"])
+        if "normal" not in mg:
+            notes.append(
+                "No Marigold Normals installed: normals are classical; Marigold gave the "
+                "albedo and materials."
+            )
+    elif method != "classical":
         net_name = default_net() if model in (None, "", "auto") else model
         if net_name is None:
             notes.append(
@@ -392,7 +416,10 @@ def make_maps(
     if any(wrap) and net is not None and (H % 16 or W % 16):
         notes.append("Seamless is exact when both sides are multiples of 16 px.")
 
-    M = compute_maps(img, net=net, wrap=wrap, detail=detail, method=method)
+    if mg is not None and "normal" not in mg:  # materials only: classical shapes
+        M = compute_maps(img, net=None, wrap=wrap, detail=detail, method="classical", marigold=mg)
+    else:
+        M = compute_maps(img, net=net, wrap=wrap, detail=detail, method=method, marigold=mg)
     set_id = uuid.uuid4().hex
     folder = get_outputs_dir() / "pbr_maps" / set_id
     stem = safe_stem(name)

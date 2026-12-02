@@ -435,6 +435,14 @@ def generate_images(
         )
     if syntax_probe is not None:
         all_probes.append(syntax_probe)
+    if request.regions:
+        from . import regions as regional
+
+        if regional.supported(pipe):
+            all_probes.append(regional.RegionalPrompts(request.regions))
+            params["regions_applied"] = True
+        else:
+            params["regions_applied"] = False  # regional prompts need a UNet (SD 1.x/2.x, SDXL)
     if request.tiling != "none":
         from .tiling import TilingProbe
 

@@ -4,7 +4,7 @@
 
 import { get, post } from '#lib/apiClient.js';
 
-export type PbrMethod = 'hybrid' | 'network' | 'classical';
+export type PbrMethod = 'hybrid' | 'network' | 'classical' | 'marigold';
 export type Seamless = 'auto' | 'none' | 'x' | 'y' | 'xy';
 
 export interface PublishedNet {
@@ -22,6 +22,8 @@ export interface PbrModels {
 	/** networks published in `source` (github.com/sandner-art/pbr-experiments) */
 	available: PublishedNet[];
 	source: string;
+	/** Marigold checkpoints in models/vision (normals; intrinsics: albedo, roughness, metallic) */
+	marigold?: { normals: string[]; intrinsics: string[] };
 }
 
 export interface MapFile {

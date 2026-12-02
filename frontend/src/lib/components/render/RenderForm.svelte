@@ -3,6 +3,7 @@
      so you can keep changing settings and queue more while the GPU works. -->
 <script lang="ts">
 	import SizeChips from '../shared/SizeChips.svelte';
+	import RegionsEditor from '../shared/RegionsEditor.svelte';
 	import DescribeButton from '../shared/DescribeButton.svelte';
 	import { onMount } from 'svelte';
 	import type { Writable } from 'svelte/store';
@@ -214,7 +215,10 @@
 			styles: s.styles?.length ? s.styles : null,
 			style_position: s.styles?.length ? (s.style_position ?? 'template') : undefined,
 			style_start: s.styles?.length ? (s.style_start ?? 0) : undefined,
-			tiling: s.tiling && s.tiling !== 'none' ? s.tiling : undefined
+			tiling: s.tiling && s.tiling !== 'none' ? s.tiling : undefined,
+			regions: s.regions?.filter((r) => r.prompt.trim()).length
+				? s.regions.filter((r) => r.prompt.trim())
+				: undefined
 		};
 		if (mode === 'image') {
 			base.image_base64 = s.image_base64;
@@ -713,6 +717,20 @@
 			{#if batchCount > 1 && $store.seed !== null && $store.seed !== undefined}
 				<p class={ui.help}>With a fixed seed, each job of the batch uses the next seed.</p>
 			{/if}
+
+			<details open={!!$store.regions?.length}>
+				<summary class="cursor-pointer text-sm text-gray-600 dark:text-gray-300"
+					>Regions{$store.regions?.length ? ` (${$store.regions.length})` : ''}</summary
+				>
+				<div class="mt-2">
+					<RegionsEditor
+						regions={$store.regions ?? []}
+						width={$store.width ?? 512}
+						height={$store.height ?? 512}
+						onchange={(r) => set('regions', r)}
+					/>
+				</div>
+			</details>
 
 			<!-- advanced -->
 			<details bind:open={showAdvanced}>

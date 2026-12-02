@@ -314,6 +314,7 @@ async def unload_models(body: UnloadRequest | None = Body(default=None)):
         def drop_vision() -> list[str]:
             from gradient.ai import describe
             from gradient.ai.lab import depth, detect
+            from gradient.ai.pbr import marigold
 
             return (
                 features.unload_feature_models()
@@ -322,6 +323,7 @@ async def unload_models(body: UnloadRequest | None = Body(default=None)):
                 + depth.unload_depth_models()
                 + detect.unload_detectors()
                 + describe.unload_local()
+                + marigold.unload()
             )
 
         freed["vision"] = await run_gpu_task(drop_vision)

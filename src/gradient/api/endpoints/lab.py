@@ -18,7 +18,7 @@ from gradient.ai.lab.concept_attention import concept_attention_maps, concept_su
 from gradient.ai.lab.detect import detect
 from gradient.ai.lab.embed import decode_image, embed
 from gradient.ai.lab.explorer import explore_branches, explore_map, explore_start, explore_tokens
-from gradient.ai.lab.fixer import auto_fix, canvas, orbit, paste, upscale, zoom
+from gradient.ai.lab.fixer import auto_fix, canvas, orbit, paste, roll, upscale, zoom
 from gradient.ai.lab.maps import guidance_map, sensitivity_sweep, variance_map
 from gradient.ai.lab.models import (
     AblationRequest,
@@ -47,6 +47,8 @@ from gradient.ai.lab.models import (
     FixOrbitResponse,
     FixPasteRequest,
     FixPasteResponse,
+    FixRollRequest,
+    FixRollResponse,
     FixUpscaleRequest,
     FixUpscaleResponse,
     FixZoomRequest,
@@ -293,6 +295,18 @@ async def handle_fix_auto(request: FixAutoRequest = Body(...)):
         return await _run_lab(FIX_AUTO, request, priority=0)  # long, like a render
     except Exception as e:
         raise to_http_error(e, "auto fix") from e
+
+
+@router.post(
+    "/lab/fix/roll",
+    response_model=FixRollResponse,
+    summary="Shift a seamless texture by half: its seams in the middle, marked to redraw",
+)
+async def handle_fix_roll(request: FixRollRequest = Body(...)):
+    try:
+        return await asyncio.to_thread(roll, request)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 @router.post(

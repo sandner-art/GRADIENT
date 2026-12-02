@@ -23,6 +23,7 @@
 		findRegions,
 		fixScore,
 		redrawRegion,
+		shiftSeams,
 		turnView,
 		loadImage,
 		measure,
@@ -1569,6 +1570,37 @@
 								? (depthModel ?? 'the depth model')
 								: 'install a depth model (or explore a PBR set from Maps)')}</span
 					>
+				</div>
+				<div class="flex flex-wrap items-center gap-3 text-xs">
+					<span
+						class="text-gray-600 dark:text-gray-300"
+						title="For seamless textures: the wrap edges meet in the middle, marked; branch or redraw there (Keep the region's structure), Continue from here, then shift back"
+						>Tile seams</span
+					>
+					{#if explore.seamShift}
+						{@const sc = explore.seamShift.seams}
+						<span class="text-gray-500"
+							>left–right {sc.x.toFixed(2)} · top–bottom {sc.y.toFixed(2)} (1 = none)</span
+						>
+						<button
+							type="button"
+							class={ui.secondaryButton}
+							disabled={busy}
+							onclick={() => shiftSeams(true)}>Shift back ½</button
+						>
+					{:else}
+						<button
+							type="button"
+							class={ui.secondaryButton}
+							disabled={busy}
+							onclick={async () => {
+								if (await shiftSeams()) {
+									lockLow = lockLow || 4;
+									variations = Math.max(variations, 4);
+								}
+							}}>Shift ½: seams in the middle</button
+						>
+					{/if}
 				</div>
 				{#if explore.panorama?.image}
 					<p class="flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300">

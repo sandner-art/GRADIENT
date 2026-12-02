@@ -1008,3 +1008,31 @@ class FixOrbitResponse(BaseModel):
     depth_model: str | None = None
     holes: float = Field(..., description="Share of the picture that was hidden before")
     max_shift: float = Field(..., description="Largest pixel shift")
+
+
+class FixRollRequest(BaseModel):
+    """A seamless texture shifted by half: its wrap edges meet in the middle, where they can be
+    seen and redrawn; shifting again puts it back."""
+
+    image_base64: str
+    x: bool = Field(default=True, description="Shift left–right (the left–right seam)")
+    y: bool = Field(default=True, description="Shift top–bottom")
+    band: int | None = Field(
+        default=None,
+        ge=2,
+        le=256,
+        description="Width of the marked seam band (px); None = 1/24 of the side",
+    )
+    mark: bool = Field(default=True, description="Return the seams as a region to draw")
+
+
+class FixRollResponse(BaseModel):
+    image_base64: str
+    mask_base64: str | None = None
+    width: int
+    height: int
+    seams: dict[str, float] = Field(
+        ...,
+        description="The input's seam scores, x and y: the jump across the wrap edge "
+        "against an ordinary step (1 = no seam, above 1.3 visible)",
+    )
