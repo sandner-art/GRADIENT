@@ -44,25 +44,44 @@ if ($Main) {
     $targetRev = (& git rev-list -n1 $target)
 }
 
-if ((& git rev-parse HEAD) -eq $targetRev) { Say "Already up to date ($target)."; exit 0 }
-if ($Check) { Say "Update available: $current -> $target"; exit 0 }
-
-if (& git status --porcelain --untracked-files=no) {
-    & git status --short --untracked-files=no
-    Die "These tracked files have local changes. Commit or stash them first (git stash), then run this again."
+# The installed packages can lag behind the checkout (patches applied with git am, a pull
+# by hand): then the code is current, but the dependencies and the web UI are not.
+function Test-InstallStale {
+    $py = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+    if (-not (Test-Path $py)) { return $true }
+    $ErrorActionPreference = "Continue"  # warnings on stderr must not stop the script
+    & $py -c "import sys; from gradient.core.version import install_is_stale as s; sys.exit(1 if s() else 0)" 2>$null | Out-Null
+    return ($LASTEXITCODE -ne 0)
 }
 
-Say "Updating to $target"
-if ($Main) {
-    $branch = (& git symbolic-ref --quiet --short HEAD 2>$null)
-    if ($branch -ne "main") {
-        & git checkout --quiet main 2>$null
-        if ($LASTEXITCODE -ne 0) { Invoke-GitChecked checkout --quiet -b main origin/main }
-    }
-    & git merge --ff-only --quiet origin/main
-    if ($LASTEXITCODE -ne 0) { Die "main has diverged from origin/main; update it manually." }
+$upToDate = ((& git rev-parse HEAD) -eq $targetRev)
+$stale = Test-InstallStale
+if ($upToDate -and -not $stale) { Say "Already up to date ($target)."; exit 0 }
+if ($Check) {
+    if ($upToDate) { Say "The code is current ($target), but the installed packages are older: run .\update.ps1" }
+    else { Say "Update available: $current -> $target" }
+    exit 0
+}
+
+if ($upToDate) {
+    Say "The code is current ($target); the installed packages and the web UI are older, so they are updated"
 } else {
-    Invoke-GitChecked -c advice.detachedHead=false checkout --quiet $target
+    if (& git status --porcelain --untracked-files=no) {
+        & git status --short --untracked-files=no
+        Die "These tracked files have local changes. Commit or stash them first (git stash), then run this again."
+    }
+    Say "Updating to $target"
+    if ($Main) {
+        $branch = (& git symbolic-ref --quiet --short HEAD 2>$null)
+        if ($branch -ne "main") {
+            & git checkout --quiet main 2>$null
+            if ($LASTEXITCODE -ne 0) { Invoke-GitChecked checkout --quiet -b main origin/main }
+        }
+        & git merge --ff-only --quiet origin/main
+        if ($LASTEXITCODE -ne 0) { Die "main has diverged from origin/main; update it manually." }
+    } else {
+        Invoke-GitChecked -c advice.detachedHead=false checkout --quiet $target
+    }
 }
 
 Say "Updating dependencies and rebuilding the web UI"

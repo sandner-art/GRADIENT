@@ -72,9 +72,10 @@ def test_refocus_by_region(client):
 
 
 def test_refocus_with_a_depth_model(client, tiny_depth):
-    from gradient.ai.lab.refocus import load_depth_model
+    from gradient.ai.lab.depth import load_depth_model
 
     assert load_depth_model()[0] == tiny_depth  # found in the vision folder
+    assert tiny_depth in client.get("/api/v1/lab/depth-models").json()
     r = client.post(
         "/api/v1/lab/fix/refocus",
         json={"image_base64": _png(_checks()), "mask_base64": _left(), "aperture": 16},
@@ -120,3 +121,48 @@ def test_branches_with_spatial_guidance(client, tiny_sd):
     assert r.status_code == 200, r.text
     op = r.json()["branches"][0]["op"]
     assert op["guidance_inside"] == 9 and op["guidance_outside"] == 2
+
+
+# --------------------------------------------------------------------------- depth models
+def test_da3_folders_are_recognised(tmp_path):
+    import json
+
+    from gradient.ai.lab.depth import da3_arch
+
+    def folder(name, config=None):
+        d = tmp_path / name
+        d.mkdir()
+        if config is not None:
+            (d / "config.json").write_text(json.dumps(config))
+        return d
+
+    assert da3_arch(folder("small", {"model_name": "da3-small"})) == "da3-small"
+    assert da3_arch(folder("DA3MONO-LARGE", {})) == "da3mono-large"
+    assert da3_arch(folder("DA3-BASE-1.1")) == "da3-base"
+    assert da3_arch(folder("v2", {"model_type": "depth_anything"})) is None  # transformers
+    assert da3_arch(folder("dinov2-small", {"hidden_size": 384})) is None
+
+
+def test_da3_input_size_and_nearness():
+    from gradient.ai.lab.depth import da3_nearness, da3_size, strip_wrapper
+
+    assert da3_size(1000, 500) == (504, 252)
+    assert all(v % 14 == 0 for v in da3_size(640, 427))
+    assert strip_wrapper({"model.head.w": 1, "x": 2}) == {"head.w": 1, "x": 2}
+
+    class FakeDA3:  # the backbone/head interface of the vendored network
+        def backbone(self, x, cam_token, export_feat_layers, ref_view_strategy):
+            assert x.ndim == 5 and x.shape[1] == 1  # (batch, views, 3, H, W)
+            return [x], None
+
+        def head(self, feats, h, w, patch_start_idx):
+            depth = torch.linspace(1, 10, w).repeat(h, 1)[None, None]  # far to the right
+            sky = torch.zeros(1, 1, h, w)
+            sky[..., : h // 5, :] = 1  # the top fifth is sky
+            return {"depth": depth, "sky": sky}
+
+    img = Image.new("RGB", (200, 100), (120, 140, 160))
+    near = da3_nearness(FakeDA3(), img)
+    assert near.shape == (100, 200)
+    assert near[60, 10] > near[60, 100] > near[60, 190]  # inverse depth: left is near
+    assert near[5, 10] < 1e-3 and near[5, 10] <= near[60, 190]  # sky: the farthest

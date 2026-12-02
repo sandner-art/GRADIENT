@@ -1,7 +1,8 @@
 # src/gradient/ai/lab/refocus.py
 """Refocus: move the focus of a picture, photographically, then let the model fill in.
 
-A monocular depth model (Depth Anything V2 Small) gives each pixel's relative nearness, or,
+A monocular depth model (Depth Anything V2 or 3, see `depth`) gives each pixel's relative
+nearness, or,
 without one, the marked region stands in for "near". The focal plane is the region's
 nearness; every depth layer is blurred by its distance from that plane (premultiplied, far
 to near, so blurred edges don't halo) and composited. Two places need the model afterwards,
@@ -23,11 +24,8 @@ import torch
 import torch.nn.functional as F
 from PIL import Image
 
-from gradient.core.config import get_setting
-from gradient.core.device import get_device
-
+from .depth import nearness
 from .explorer import _box_blur, _within, detail_ratio, laplacian_energy, mask_array
-from .features import track_vision_model
 from .fixer import _image, _mask_png
 from .imaging import to_b64
 from .models import RefocusRequest, RefocusResponse
@@ -35,77 +33,7 @@ from .probes import Probe, denoiser_of
 
 logger = logging.getLogger(__name__)
 
-DEPTH_DEFAULT = "depth-anything/Depth-Anything-V2-Small-hf"
 LAYERS = 12  # depth layers for the defocus
-_depth: dict[str, tuple] = {}
-
-
-# --------------------------------------------------------------------------- depth
-def _installed_depth() -> list[str]:
-    try:
-        from gradient.model_manager.inventory import list_local_models
-
-        return [
-            m.name
-            for m in list_local_models("vision", with_sizes=False)
-            if (m.family or "").startswith("depth")
-        ]
-    except Exception:
-        return []
-
-
-def unload_depth_models() -> list[str]:
-    from gradient.core.resource_manager import resource_manager
-
-    names = list(_depth)
-    for name in names:
-        _depth.pop(name, None)
-        resource_manager.release(f"vision:{name}")
-    return names
-
-
-def load_depth_model(name: str | None = None):
-    """(processor, model) of an installed depth model; never downloads on its own."""
-    from gradient.model_manager.inventory import find_model_path
-
-    candidates = [name] if name else [get_setting("lab.depth_model"), *_installed_depth()]
-    for candidate in dict.fromkeys(c for c in candidates if c):
-        if candidate in _depth:
-            return candidate, *_depth[candidate]
-        local = find_model_path(candidate, "vision")
-        if not (local and local.is_dir()):
-            continue
-        from transformers import AutoImageProcessor, AutoModelForDepthEstimation
-
-        processor = AutoImageProcessor.from_pretrained(local)
-        model = AutoModelForDepthEstimation.from_pretrained(local, dtype=torch.float32)
-        model = model.to(get_device()).eval()
-        _depth[candidate] = (processor, model)
-
-        def drop(n: str = candidate) -> None:
-            from gradient.core.resource_manager import resource_manager
-
-            _depth.pop(n, None)
-            resource_manager.release(f"vision:{n}")
-
-        track_vision_model(candidate, model, drop)
-        return candidate, processor, model
-    return None, None, None
-
-
-def nearness(img: Image.Image, name: str | None = None) -> tuple[np.ndarray | None, str | None]:
-    """(H, W) relative nearness in [0, 1] (1 = nearest) and the model's name, or (None, None)
-    when no depth model is installed."""
-    model_name, processor, model = load_depth_model(name)
-    if model is None:
-        return None, None
-    inputs = processor(images=img, return_tensors="pt").to(get_device())
-    with torch.no_grad():
-        pred = model(**inputs).predicted_depth  # relative inverse depth: larger = nearer
-    pred = F.interpolate(pred[:, None].float(), size=(img.height, img.width), mode="bicubic")
-    d = pred[0, 0].cpu().numpy()
-    lo, hi = np.percentile(d, 1), np.percentile(d, 99)
-    return np.clip((d - lo) / max(hi - lo, 1e-6), 0, 1).astype(np.float32), model_name
 
 
 # --------------------------------------------------------------------------- defocus

@@ -21,11 +21,15 @@
 - Every branch with a region reports its **seam** score (edges on the border against edges beside it; about 1 = invisible).
 
 ### Refocus and spatial guidance
-- **Refocus** on the marked region: depth from **Depth Anything V2 Small** (new in the Models tab → Vision; Apache-2.0) or, without it, the region as the near plane; a lens blur by depth layers (far to near, premultiplied, no dark halos). The result becomes the explored picture, with **newly in focus** (soft before: deblur) and **revealed background** (behind blurred foreground edges) ready to mark and redraw.
+- **Refocus** on the marked region: depth from **Depth Anything 3** (Small, Base, Mono Large; the official network code vendored, Apache-2.0) or **Depth Anything V2 Small**, new in the Models tab → Vision, or, without it, the region as the near plane; a lens blur by depth layers (far to near, premultiplied, no dark halos). The result becomes the explored picture, with **newly in focus** (soft before: deblur) and **revealed background** (behind blurred foreground edges) ready to mark and redraw.
 - **Guidance in the region / outside** for branches (spatial CFG; SD 1.x, SDXL, SD 3.x): emphasis without blur.
 
+### Install and update
+- `update.ps1` / `update.sh` reinstall the packages and rebuild the web UI when the code is current but the install is older (patches applied with `git am`, a pull by hand), instead of saying "Already up to date". `-Check` says so too.
+- New dependencies for Depth Anything 3: `einops`, `omegaconf`, `addict` (small, pure Python).
+
 ### API
-- `POST /lab/fix/zoom`, `/lab/fix/paste`, `/lab/fix/upscale`, `/lab/fix/canvas` and `/lab/fix/refocus`; branches report `sharpness` and `seam`, and take `guidance_inside` / `guidance_outside`. Lab runs no longer store their input pictures in the run's settings.
+- `POST /lab/fix/zoom`, `/lab/fix/paste`, `/lab/fix/upscale`, `/lab/fix/canvas`, `/lab/fix/refocus` and `GET /lab/depth-models`; branches report `sharpness` and `seam`, and take `guidance_inside` / `guidance_outside`. Lab runs no longer store their input pictures in the run's settings.
 
 ## 0.11.0 (2026-12-02)
 

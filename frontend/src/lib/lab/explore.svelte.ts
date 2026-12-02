@@ -476,6 +476,8 @@ export async function refocusImage(o: {
 	aperture: number;
 	depthOfField: number;
 	useDepth: boolean;
+	/** an installed depth model (null: the setting, else the first installed) */
+	depthModel?: string | null;
 }): Promise<RefocusResponse | null> {
 	const s = explore.session;
 	const start = explore.start;
@@ -486,7 +488,8 @@ export async function refocusImage(o: {
 			mask_base64: explore.mask,
 			aperture: o.aperture,
 			depth_of_field: o.depthOfField,
-			use_depth: o.useDepth
+			use_depth: o.useDepth,
+			depth_model: o.depthModel ?? null
 		})
 	);
 	if (!res) return null;

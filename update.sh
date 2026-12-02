@@ -43,30 +43,47 @@ else
   TARGET_REV="$(git rev-parse origin/main)"
 fi
 
-if [ "$(git rev-parse HEAD)" = "$TARGET_REV" ]; then
+# The installed packages can lag behind the checkout (patches applied with git am, a pull
+# by hand): then the code is current, but the dependencies and the web UI are not.
+install_is_stale() {
+  [ -x .venv/bin/python ] || return 0
+  ! .venv/bin/python -c "import sys; from gradient.core.version import install_is_stale as s; sys.exit(1 if s() else 0)" >/dev/null 2>&1
+}
+
+UP_TO_DATE=0
+[ "$(git rev-parse HEAD)" = "$TARGET_REV" ] && UP_TO_DATE=1
+if [ "$UP_TO_DATE" = 1 ] && ! install_is_stale; then
   say "Already up to date ($TARGET)."
   exit 0
 fi
 if [ "$CHECK_ONLY" = 1 ]; then
-  say "Update available: $CURRENT -> $TARGET"
+  if [ "$UP_TO_DATE" = 1 ]; then
+    say "The code is current ($TARGET), but the installed packages are older: run ./update.sh"
+  else
+    say "Update available: $CURRENT -> $TARGET"
+  fi
   exit 0
 fi
 
-if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
-  git status --short --untracked-files=no >&2
-  die "These tracked files have local changes. Commit or stash them first (git stash), then run this again."
-fi
-
-say "Updating to $TARGET"
-if [ "$CHANNEL" = release ]; then
-  git -c advice.detachedHead=false checkout --quiet "$TARGET"
+if [ "$UP_TO_DATE" = 1 ]; then
+  say "The code is current ($TARGET); the installed packages and the web UI are older, so they are updated"
 else
-  BRANCH="$(git symbolic-ref --quiet --short HEAD || true)"
-  if [ "$BRANCH" = main ]; then
-    git merge --ff-only --quiet origin/main || die "main has diverged from origin/main; update it manually."
+  if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    git status --short --untracked-files=no >&2
+    die "These tracked files have local changes. Commit or stash them first (git stash), then run this again."
+  fi
+
+  say "Updating to $TARGET"
+  if [ "$CHANNEL" = release ]; then
+    git -c advice.detachedHead=false checkout --quiet "$TARGET"
   else
-    git checkout --quiet main 2>/dev/null || git checkout --quiet -b main origin/main
-    git merge --ff-only --quiet origin/main || die "main has diverged from origin/main; update it manually."
+    BRANCH="$(git symbolic-ref --quiet --short HEAD || true)"
+    if [ "$BRANCH" = main ]; then
+      git merge --ff-only --quiet origin/main || die "main has diverged from origin/main; update it manually."
+    else
+      git checkout --quiet main 2>/dev/null || git checkout --quiet -b main origin/main
+      git merge --ff-only --quiet origin/main || die "main has diverged from origin/main; update it manually."
+    fi
   fi
 fi
 

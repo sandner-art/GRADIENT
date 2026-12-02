@@ -1253,6 +1253,81 @@ models:
     verified: false
     notes: "Only the Small model is Apache-2.0 (Base and Large are non-commercial). Size is approximate."
 
+  - id: da3-small
+    name: "Depth Anything 3 Small"
+    type: vision
+    family: depth_anything_3
+    source: huggingface
+    repo_id: depth-anything/DA3-SMALL
+    revision: main
+    files: null
+    allow_patterns: ["*.json", "*.safetensors"]
+    ignore_patterns: null
+    variant: null
+    torch_dtype: float32
+    gated: false
+    license: apache-2.0
+    size_gb: 0.35
+    min_vram_gb: 1
+    pipeline: DepthAnything3Net
+    base_model_family: null
+    defaults: null
+    tags: [vision, lab, depth]
+    description: "Depth Anything 3, any-view model (0.08B parameters): relative depth for Refocus, run with the vendored DA3 network code."
+    homepage: https://huggingface.co/depth-anything/DA3-SMALL
+    verified: false
+    notes: "Apache-2.0. Size is approximate. The same models TextureMapGen exports to ONNX."
+
+  - id: da3-base
+    name: "Depth Anything 3 Base"
+    type: vision
+    family: depth_anything_3
+    source: huggingface
+    repo_id: depth-anything/DA3-BASE
+    revision: main
+    files: null
+    allow_patterns: ["*.json", "*.safetensors"]
+    ignore_patterns: null
+    variant: null
+    torch_dtype: float32
+    gated: false
+    license: apache-2.0
+    size_gb: 0.5
+    min_vram_gb: 1
+    pipeline: DepthAnything3Net
+    base_model_family: null
+    defaults: null
+    tags: [vision, lab, depth]
+    description: "Depth Anything 3, any-view model (0.12B parameters): relative depth for Refocus."
+    homepage: https://huggingface.co/depth-anything/DA3-BASE
+    verified: false
+    notes: "Apache-2.0. Size is approximate."
+
+  - id: da3mono-large
+    name: "Depth Anything 3 Mono Large"
+    type: vision
+    family: depth_anything_3
+    source: huggingface
+    repo_id: depth-anything/DA3MONO-LARGE
+    revision: main
+    files: null
+    allow_patterns: ["*.json", "*.safetensors"]
+    ignore_patterns: null
+    variant: null
+    torch_dtype: float32
+    gated: false
+    license: apache-2.0
+    size_gb: 1.4
+    min_vram_gb: 1
+    pipeline: DepthAnything3Net
+    base_model_family: null
+    defaults: null
+    tags: [vision, lab, depth]
+    description: "Depth Anything 3 for single pictures (0.35B parameters), with a sky score: the best of these for Refocus on one image."
+    homepage: https://huggingface.co/depth-anything/DA3MONO-LARGE
+    verified: false
+    notes: "Apache-2.0. Size is approximate. DA3-LARGE, GIANT and the nested models are CC BY-NC 4.0 (non-commercial) and not listed."
+
   - id: clip-vit-b32
     name: "CLIP ViT-B/32 (OpenAI)"
     type: vision

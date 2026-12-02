@@ -66,9 +66,11 @@
 	let aperture = $state(12);
 	let depthOfField = $state(0.08);
 	let useDepth = $state(true);
+	let depthModels = $state<string[]>([]);
+	let depthModel = $state<string | null>(null);
 
 	async function refocus() {
-		const res = await refocusImage({ aperture, depthOfField, useDepth });
+		const res = await refocusImage({ aperture, depthOfField, useDepth, depthModel });
 		if (res?.in_focus_mask_base64) preset('deblur');
 	}
 
@@ -148,6 +150,11 @@
 			llms = await get<string[]>('/system/models/llm');
 		} catch {
 			llms = [];
+		}
+		try {
+			depthModels = await get<string[]>('/lab/depth-models');
+		} catch {
+			depthModels = [];
 		}
 	});
 
@@ -1111,9 +1118,9 @@
 			<div class="{ui.card} space-y-3">
 				<h3 class="font-semibold">6 · Refocus</h3>
 				<p class={ui.help}>
-					Moves the focus to the marked region: a lens blur by depth (Depth Anything V2 Small from
-					the Models tab; without it, the region itself is the near plane). Then the model redraws
-					where the picture has nothing: <b>newly in focus</b> (soft before: marked for
+					Moves the focus to the marked region: a lens blur by depth (Depth Anything 3 or V2 from
+					the Models tab → Vision; without one, the region itself is the near plane). Then the model
+					redraws where the picture has nothing: <b>newly in focus</b> (soft before: marked for
 					<i>Deblur</i>) and the
 					<b>revealed background</b> behind blurred foreground edges. For emphasis without blur, use
 					<i>Guidance in the region / outside</i> under Branch.
@@ -1141,6 +1148,18 @@
 					<label class="flex items-center gap-1 text-xs"
 						><input type="checkbox" bind:checked={useDepth} /> Depth model</label
 					>
+					{#if useDepth && depthModels.length > 1}
+						<select
+							class={ui.sized(ui.smallInput, 'w-44')}
+							aria-label="Depth model"
+							bind:value={depthModel}
+						>
+							<option value={null}>Automatic</option>
+							{#each depthModels as m (m)}<option value={m}>{m}</option>{/each}
+						</select>
+					{:else if useDepth && !depthModels.length}
+						<span class={ui.help}>none installed: the region is the near plane</span>
+					{/if}
 					<button
 						type="button"
 						class={ui.secondaryButton}

@@ -248,6 +248,17 @@ async def handle_fix_upscale(request: FixUpscaleRequest = Body(...)):
         raise to_http_error(e, "tiled upscale") from e
 
 
+@router.get(
+    "/lab/depth-models",
+    response_model=list[str],
+    summary="Installed depth models for Refocus (Depth Anything V2 and 3)",
+)
+async def handle_depth_models():
+    from gradient.ai.lab.depth import installed_depth_models
+
+    return await asyncio.to_thread(installed_depth_models)
+
+
 @router.post(
     "/lab/fix/refocus",
     response_model=RefocusResponse,
