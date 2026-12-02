@@ -5,7 +5,18 @@
 import { get, post } from '#lib/apiClient.js';
 
 export type ParamType =
-	'text' | 'lines' | 'int' | 'float' | 'bool' | 'ints' | 'floats' | 'choice' | 'model' | 'lora';
+	| 'text'
+	| 'lines'
+	| 'int'
+	| 'float'
+	| 'bool'
+	| 'ints'
+	| 'floats'
+	| 'choice'
+	| 'model'
+	| 'lora'
+	| 'embedding'
+	| 'style';
 
 export interface ScriptParam {
 	type?: ParamType;
@@ -16,6 +27,8 @@ export interface ScriptParam {
 	max?: number;
 	options?: string[];
 	required?: boolean;
+	/** show only when another parameter has this value (or one of these) */
+	when?: Record<string, unknown>;
 }
 
 export interface ScriptInfo {
@@ -76,7 +89,16 @@ export function formDefaults(
 	return Object.fromEntries(Object.entries(params).map(([k, p]) => [k, toForm(p, p.default)]));
 }
 
-/** What to send: empty fields are left out (the script's default applies). */
+/** Whether a parameter applies, given the others (its `when`). */
+export function visible(p: ScriptParam, form: Record<string, string | boolean>): boolean {
+	if (!p.when) return true;
+	return Object.entries(p.when).every(([other, want]) => {
+		const have = String(form[other]);
+		return Array.isArray(want) ? want.map(String).includes(have) : String(want) === have;
+	});
+}
+
+/** What to send: empty fields and fields that don't apply are left out (defaults apply). */
 export function fromForm(
 	params: Record<string, ScriptParam>,
 	form: Record<string, string | boolean>
@@ -84,7 +106,7 @@ export function fromForm(
 	const out: Record<string, unknown> = {};
 	for (const [k, p] of Object.entries(params)) {
 		const v = form[k];
-		if (v === undefined) continue;
+		if (v === undefined || !visible(p, form)) continue;
 		if (p.type === 'bool') {
 			out[k] = Boolean(v);
 			continue;

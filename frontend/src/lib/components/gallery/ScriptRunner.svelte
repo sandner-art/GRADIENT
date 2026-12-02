@@ -8,6 +8,7 @@
 		formDefaults,
 		fromForm,
 		listScripts,
+		visible,
 		runScript,
 		type ScriptInfo,
 		type ScriptRunView
@@ -29,6 +30,8 @@
 	let form = $state<Record<string, string | boolean>>({});
 	let models = $state<string[]>([]);
 	let loras = $state<string[]>([]);
+	let embeddings = $state<string[]>([]);
+	let styleNames = $state<string[]>([]);
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 
@@ -37,13 +40,17 @@
 			const r = await listScripts();
 			scripts = r.scripts;
 			folder = r.folder;
-			const [d, c, l] = await Promise.all([
+			const [d, c, l, e, st] = await Promise.all([
 				get<LocalModel[]>('/models/local?type=diffusers'),
 				get<LocalModel[]>('/models/local?type=checkpoints'),
-				get<LocalModel[]>('/models/local?type=lora')
+				get<LocalModel[]>('/models/local?type=lora'),
+				get<LocalModel[]>('/models/local?type=embeddings'),
+				get<{ styles: { name: string }[] }>('/styles')
 			]);
 			models = [...d, ...c].map((m) => m.name);
 			loras = l.map((m) => m.name);
+			embeddings = e.map((m) => m.name);
+			styleNames = st.styles.map((x) => x.name);
 		} catch (e) {
 			error = apiErrorMessage(e);
 		}
@@ -51,7 +58,16 @@
 
 	const script = $derived(scripts.find((s) => s.id === chosen) ?? null);
 	const optionsFor = (p: ScriptInfo['parameters'][string]): string[] =>
-		p.type === 'model' ? models : p.type === 'lora' ? loras : (p.options ?? []);
+		p.type === 'model'
+			? models
+			: p.type === 'lora'
+				? loras
+				: p.type === 'embedding'
+					? embeddings
+					: p.type === 'style'
+						? styleNames
+						: (p.options ?? []);
+	const pickers = new Set(['model', 'lora', 'embedding', 'style', 'choice']);
 
 	function pick(id: string) {
 		chosen = id;
@@ -100,7 +116,7 @@
 	{#if script}
 		{#if script.description}<p class="whitespace-pre-line {ui.muted}">{script.description}</p>{/if}
 		<div class="grid gap-3 sm:grid-cols-2">
-			{#each Object.entries(script.parameters) as [name, p] (name)}
+			{#each Object.entries(script.parameters).filter( ([, p]) => visible(p, form) ) as [name, p] (name)}
 				{@const id = `sp_${experiment ?? 'new'}_${name}`}
 				<div class:sm:col-span-2={p.type === 'lines' || p.type === 'text'}>
 					{#if p.type === 'bool'}
@@ -114,9 +130,10 @@
 						</label>
 					{:else}
 						<label class={ui.label} for={id}>{p.label ?? name}{p.required ? ' *' : ''}</label>
-						{#if p.type === 'model' || p.type === 'lora' || p.type === 'choice'}
+						{#if pickers.has(p.type ?? 'text')}
 							<select {id} class={ui.smallInput} bind:value={form[name]}>
-								<option value="">{p.required ? 'Choose…' : 'Default'}</option>
+								<option value="">{p.required || p.type !== 'choice' ? 'Choose…' : 'Default'}</option
+								>
 								{#each optionsFor(p) as o (o)}
 									<option value={o}>{o}</option>
 								{/each}

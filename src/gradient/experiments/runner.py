@@ -6,8 +6,9 @@ A script is a Python file with
 
 * a docstring: its first line is the title, the rest the description;
 * `PARAMETERS`: a dict literal, name -> {"type", "label", "default", "help", "min", "max",
-  "options", "required"}; types: text, lines (list of str), int, float, bool, ints, floats,
-  choice, model, lora;
+  "options", "required", "when"} ("when": {"other_parameter": value or [values]} shows the
+  field only then); types: text, lines (list of str), int, float, bool, ints, floats,
+  choice, model, lora, embedding, style (the last four: names of installed ones);
 * `def run(ctx, **params)`: does the work through `ctx` (a Context below), talking to the
   running GRADIENT over its API. Everything it renders belongs to the experiment.
 
@@ -31,7 +32,10 @@ from typing import Any
 
 from gradient.client import Gradient, GradientError
 
-TYPES = ("text", "lines", "int", "float", "bool", "ints", "floats", "choice", "model", "lora")
+TYPES = (
+    "text", "lines", "int", "float", "bool", "ints", "floats", "choice", "model", "lora",
+    "embedding", "style",
+)  # fmt: skip
 
 
 # --------------------------------------------------------------------------- parameters

@@ -772,7 +772,7 @@ export interface SweepStatus {
 
 // ---- analysis maps (/lab/sensitivity, /lab/variance-map, /lab/guidance-map)
 export type SweepParameter =
-	'guidance_scale' | 'num_inference_steps' | 'lora_weight' | 'word_weight';
+	'guidance_scale' | 'num_inference_steps' | 'lora_weight' | 'word_weight' | 'style_start';
 
 export interface SensitivityRequest {
 	base_request: Text2ImageRequest;

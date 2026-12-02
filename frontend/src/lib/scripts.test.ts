@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { describeEntry } from './experiments';
-import { duration, formDefaults, fromForm, type ScriptParam } from './scripts';
+import { duration, formDefaults, fromForm, visible, type ScriptParam } from './scripts';
 
 const params: Record<string, ScriptParam> = {
 	model: { type: 'model', required: true },
@@ -33,6 +33,17 @@ describe('script parameter forms', () => {
 			cfg: '5',
 			plain: false
 		});
+	});
+	it('shows and sends only the fields that apply', () => {
+		const spec: Record<string, ScriptParam> = {
+			kind: { type: 'choice', options: ['lora', 'style'], default: 'lora' },
+			lora: { type: 'lora', when: { kind: 'lora' } },
+			style: { type: 'style', when: { kind: ['style'] } }
+		};
+		const form = { kind: 'style', lora: 'x.safetensors', style: 'Ink' };
+		expect(visible(spec.lora, form)).toBe(false);
+		expect(visible(spec.style, form)).toBe(true);
+		expect(fromForm(spec, form)).toEqual({ kind: 'style', style: 'Ink' });
 	});
 	it('reads durations', () => {
 		expect(duration(12.4)).toBe('12 s');

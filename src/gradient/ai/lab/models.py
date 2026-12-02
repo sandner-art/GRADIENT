@@ -521,14 +521,17 @@ class StyleCheckResponse(BaseModel):
 
 
 # --------------------------------------------------------------------------- analysis maps
-SweepParameter = Literal["guidance_scale", "num_inference_steps", "lora_weight", "word_weight"]
+SweepParameter = Literal[
+    "guidance_scale", "num_inference_steps", "lora_weight", "word_weight", "style_start"
+]
 
 
 class SensitivityRequest(BaseModel):
     base_request: Text2ImageRequest
     parameter: SweepParameter = Field(
         default="guidance_scale",
-        description="What to sweep: CFG, steps, the weight of a LoRA, or the weight of a word",
+        description="What to sweep: CFG, steps, the weight of a LoRA or of a word, or where the "
+        "styles start (style_start, needs base_request.styles)",
     )
     values: list[float] | None = Field(
         default=None,

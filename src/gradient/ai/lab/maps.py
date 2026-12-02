@@ -62,12 +62,14 @@ DEFAULT_VALUES = {
     "num_inference_steps": [4, 8, 12, 16, 24, 32, 48],
     "lora_weight": [0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5],
     "word_weight": [0.5, 0.75, 1.0, 1.25, 1.5, 1.75],
+    "style_start": [0.0, 0.1, 0.2, 0.3, 0.5, 0.7],
 }
 LABELS = {
     "guidance_scale": "CFG",
     "num_inference_steps": "steps",
     "lora_weight": "LoRA weight",
     "word_weight": "word weight",
+    "style_start": "style start",
 }
 JUMP = 2.0  # a pair changing this many times the sweep's median is a jump
 
@@ -110,6 +112,12 @@ def sweep_request(
         return base.model_copy(
             update={"prompt": _weighted(base.prompt, word, value), "prompt_syntax": syntax}
         )
+    if parameter == "style_start":
+        if not base.styles:
+            raise ValueError("Pick a style to sweep where it starts")
+        if not 0 <= value < 1:
+            raise ValueError("style_start is a share of the run: 0 to below 1")
+        return base.model_copy(update={"style_start": float(value)})
     raise ValueError(f"Unknown parameter {parameter}")
 
 
@@ -124,6 +132,8 @@ def _reference_value(base: Text2ImageRequest, parameter: str, values: list[float
         current = float(base.loras[index].weight)
     elif parameter == "word_weight":
         current = 1.0
+    elif parameter == "style_start":
+        current = float(base.style_start)
     if current is None:
         return values[len(values) // 2]
     return min(values, key=lambda v: abs(v - current))
