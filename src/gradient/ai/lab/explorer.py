@@ -407,6 +407,35 @@ def laplacian_energy(img: Image.Image, mask: np.ndarray | None = None) -> float:
     return float(lap[inside].var()) if inside.sum() > 1 else 0.0
 
 
+def _within(m: np.ndarray, r: int) -> np.ndarray:
+    """Pixels within r (square distance) of the mask's True pixels."""
+    if r <= 0:
+        return m.copy()
+    c = np.cumsum(np.cumsum(np.pad(m.astype(np.int32), r, mode="constant"), 0), 1)
+    c = np.pad(c, ((1, 0), (1, 0)))
+    k = 2 * r + 1
+    total = c[k:, k:] - c[:-k, k:] - c[k:, :-k] + c[:-k, :-k]
+    return total > 0
+
+
+def seam_score(img: Image.Image, mask: np.ndarray, band: int = 3, ring: int = 12) -> float | None:
+    """Edges on the region's border (±band px) compared with edges in the rings beside it (up
+    to `ring` px away on both sides): about 1 when the border can't be seen."""
+    inside = mask > 0.5
+    if inside.all() or not inside.any():
+        return None
+    g = np.asarray(img.convert("L"), np.float32)
+    grad = np.zeros_like(g)
+    grad[:, 1:] += np.abs(np.diff(g, axis=1))
+    grad[1:, :] += np.abs(np.diff(g, axis=0))
+    edge = _within(inside, 1) & _within(~inside, 1)
+    near = _within(edge, band)
+    beside = _within(edge, ring) & ~_within(edge, band + 2)
+    if near.sum() < 4 or beside.sum() < 4:
+        return None
+    return float(grad[near].mean() / max(grad[beside].mean(), 1e-3))
+
+
 # --------------------------------------------------------------------------- settings
 def _effective_request(spec: ExploreBase) -> tuple[Text2ImageRequest, str | None]:
     """The base settings with a fixed seed and a supported sampler (and why it changed)."""
@@ -1354,6 +1383,7 @@ def explore_branches(request: ExploreBranchesRequest) -> ExploreBranchesResponse
         _remember(_key(req, request, path), branch)
         inside, outside, _ = region_distance(fm, t.image, branch.image, mask)
         sharp = laplacian_energy(branch.image, mask) / ref_detail if ref_detail > 1e-6 else None
+        seam = seam_score(branch.image, mask) if request.mask_base64 else None
         params = {
             **base_params,
             "explore_path": [o.model_dump(mode="json") for o in path],
@@ -1372,6 +1402,7 @@ def explore_branches(request: ExploreBranchesRequest) -> ExploreBranchesResponse
                 change=inside,
                 outside_change=outside if request.mask_base64 else None,
                 sharpness=round(sharp, 3) if sharp is not None else None,
+                seam=round(seam, 3) if seam is not None else None,
             )
         )
     return ExploreBranchesResponse(

@@ -15,7 +15,13 @@
 ### Zoom in: detail fixer and tiled upscaler
 - **Zoom into the region**: the region with a margin, upscaled to the model's size (up to ×4), explored as a picture. Branch it, compare, then **Paste back** the best branch: downscaled, its broad colour shift removed, only the region changed (feathered inside it). Saved to the gallery; zooms nest; *Back without pasting* returns.
 - **Upscale by tiles** (×2–×4): enlarges the image, then redraws it tile by tile at the model's size with each tile's structure kept and the overlap its neighbours drew locked. Saved to the gallery.
-- API: `POST /lab/fix/zoom`, `/lab/fix/paste` and `/lab/fix/upscale`. Lab runs no longer store their input pictures in the run's settings.
+
+### Pan and zoom out
+- **Pan** (← ↑ ↓ →, by 1/8, 1/4 or 1/2) and **Zoom out** (×1.25, ×1.5, ×2) in the Explorer: the new view keeps the kept part exactly and marks the new part plus a 16 px seam ring to generate from step 0. Pans build a **panorama** (*Save the panorama*).
+- Every branch with a region reports its **seam** score (edges on the border against edges beside it; about 1 = invisible).
+
+### API
+- `POST /lab/fix/zoom`, `/lab/fix/paste`, `/lab/fix/upscale` and `/lab/fix/canvas`; branches report `sharpness` and `seam`. Lab runs no longer store their input pictures in the run's settings.
 
 ## 0.11.0 (2026-12-02)
 

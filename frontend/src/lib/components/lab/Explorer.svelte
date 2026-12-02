@@ -12,12 +12,15 @@
 	import { get, post } from '#lib/apiClient.js';
 	import {
 		backTo,
+		cameraMove,
+		type CameraMove,
 		continueFrom,
 		explore,
 		exploreUpscaled,
 		loadImage,
 		measure,
 		openSession,
+		panoramaNow,
 		pasteBack,
 		renderBranches,
 		replaceWord,
@@ -55,6 +58,27 @@
 	/** keep the region's coarse structure (latent pixels per block; 0 = off) */
 	let lockLow = $state(0);
 	let zoomContext = $state(0.5);
+	let panAmount = $state(0.25);
+
+	async function move(m: CameraMove) {
+		if (await cameraMove(m)) {
+			lockLow = 0; // new content: nothing to keep
+			variations = Math.max(variations, 4);
+		}
+	}
+
+	async function savePanorama() {
+		try {
+			const url = await panoramaNow();
+			if (url)
+				downloadBase64(
+					url.split(',', 2)[1],
+					labFileName({ tool: 'explore', map: 'panorama', model: lab.base.model_id })
+				);
+		} catch (e) {
+			notify(apiErrorMessage(e), 'error');
+		}
+	}
 	let upscaleFactor = $state(2);
 	let upscaleDetail = $state(0.55);
 
@@ -805,6 +829,13 @@
 											>{sharpText(b.sharpness)}</span
 										>
 									{/if}
+									{#if b.seam !== null && b.seam !== undefined}
+										<span
+											class={b.seam > 1.5 ? 'text-amber-600' : 'text-gray-500'}
+											title="Edges along the region's border compared with edges beside it: about 1 = no visible seam, above 1.5 a visible one"
+											>seam {b.seam.toFixed(1)}</span
+										>
+									{/if}
 									{#if b.change !== null}
 										<span
 											class="h-1.5 w-10 rounded bg-gray-100 dark:bg-gray-700"
@@ -957,6 +988,59 @@
 						</div>
 					{/if}
 				</div>
+			</div>
+
+			<div class="{ui.card} space-y-3">
+				<h3 class="font-semibold">5 · Pan and zoom out</h3>
+				<p class={ui.help}>
+					Move the view: the kept part stays exactly, the new part and a ring along the seam are
+					marked to generate from step 0. Render branches, compare (each shows its <i>seam</i>:
+					about 1 = invisible), and <b>Continue from here</b> on the best one. Pans build a panorama.
+				</p>
+				<div class="flex flex-wrap items-end gap-3">
+					<div class="flex items-center gap-1" role="group" aria-label="Pan">
+						{#each [['←', -1, 0], ['↑', 0, -1], ['↓', 0, 1], ['→', 1, 0]] as [arrow, x, y] (arrow)}
+							<button
+								type="button"
+								class={ui.secondaryButton}
+								disabled={busy}
+								title="Pan {arrow} by {panAmount * 100} %"
+								onclick={() =>
+									move({ move: 'pan', dx: Number(x) * panAmount, dy: Number(y) * panAmount })}
+								>{arrow}</button
+							>
+						{/each}
+					</div>
+					<label class="text-xs"
+						>By
+						<select class={ui.sized(ui.smallInput, 'w-20')} bind:value={panAmount}>
+							<option value={0.125}>1/8</option>
+							<option value={0.25}>1/4</option>
+							<option value={0.5}>1/2</option>
+						</select>
+					</label>
+					<div class="flex items-center gap-1" role="group" aria-label="Zoom out">
+						<span class="text-xs text-gray-600 dark:text-gray-300">Zoom out</span>
+						{#each [1.25, 1.5, 2] as f (f)}
+							<button
+								type="button"
+								class={ui.secondaryButton}
+								disabled={busy}
+								onclick={() => move({ move: 'out', factor: f })}>×{f}</button
+							>
+						{/each}
+					</div>
+				</div>
+				{#if explore.panorama?.image}
+					<p class="flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+						Panorama: {explore.panorama.views + 1} views
+						<button
+							type="button"
+							class="text-indigo-600 hover:underline dark:text-indigo-400"
+							onclick={savePanorama}>↓ Save the panorama (with this view)</button
+						>
+					</p>
+				{/if}
 			</div>
 		{/if}
 	{/if}

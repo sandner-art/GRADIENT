@@ -17,7 +17,7 @@ from gradient.ai.lab.attention import attention_maps
 from gradient.ai.lab.concept_attention import concept_attention_maps, concept_support
 from gradient.ai.lab.embed import decode_image, embed
 from gradient.ai.lab.explorer import explore_branches, explore_map, explore_start, explore_tokens
-from gradient.ai.lab.fixer import paste, upscale, zoom
+from gradient.ai.lab.fixer import canvas, paste, upscale, zoom
 from gradient.ai.lab.maps import guidance_map, sensitivity_sweep, variance_map
 from gradient.ai.lab.models import (
     AblationRequest,
@@ -36,6 +36,8 @@ from gradient.ai.lab.models import (
     ExploreStartResponse,
     ExploreTokensRequest,
     ExploreTokensResponse,
+    FixCanvasRequest,
+    FixCanvasResponse,
     FixPasteRequest,
     FixPasteResponse,
     FixUpscaleRequest,
@@ -202,6 +204,18 @@ async def handle_explore_branches(request: ExploreBranchesRequest = Body(...)):
 async def handle_fix_zoom(request: FixZoomRequest = Body(...)):
     try:
         return await asyncio.to_thread(zoom, request)  # image work only, no model
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.post(
+    "/lab/fix/canvas",
+    response_model=FixCanvasResponse,
+    summary="Pan or zoom out: the new view, the kept part in place, and the region to generate",
+)
+async def handle_fix_canvas(request: FixCanvasRequest = Body(...)):
+    try:
+        return await asyncio.to_thread(canvas, request)  # image work only, no model
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 

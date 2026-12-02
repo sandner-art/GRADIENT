@@ -32,6 +32,7 @@ from .explorer import (
     _box_blur,
     _branch,
     _effective_request,
+    _within,
     laplacian_energy,
     mask_array,
     pixel_mask,
@@ -41,6 +42,8 @@ from .imaging import to_b64
 from .models import (
     ExploreBase,
     ExploreOp,
+    FixCanvasRequest,
+    FixCanvasResponse,
     FixPasteRequest,
     FixPasteResponse,
     FixUpscaleRequest,
@@ -152,6 +155,48 @@ def paste(request: FixPasteRequest) -> FixPasteResponse:
         change=round(change, 3),
         sharpness=sharpness_ratio(result, img, region),
         parameters=params,
+    )
+
+
+def canvas(request: FixCanvasRequest) -> FixCanvasResponse:
+    """A camera move: the new view with the kept part in place (exact pixels), the new part
+    pre-filled from the edges, and the region to generate (the new part plus a ring of the
+    kept part along the seam, so the border is redrawn)."""
+    img = _image(request.image_base64)
+    w, h = img.size
+    src = np.asarray(img, np.float32)
+    view = np.zeros_like(src)
+    if request.move == "pan":
+        sx = int(round(request.dx * w / 8)) * 8  # whole latent pixels
+        sy = int(round(request.dy * h / 8)) * 8
+        if sx == 0 and sy == 0:
+            raise ValueError("Pan by at least 8 pixels")
+        x0, y0 = max(0, -sx), max(0, -sy)  # where the kept part lands in the view
+        x1, y1 = min(w, w - sx), min(h, h - sy)
+        view[y0:y1, x0:x1] = src[y0 + sy : y1 + sy, x0 + sx : x1 + sx]
+    else:
+        kw, kh = round(w / request.factor / 8) * 8, round(h / request.factor / 8) * 8
+        x0, y0 = (w - kw) // 2, (h - kh) // 2
+        x1, y1 = x0 + kw, y0 + kh
+        view[y0:y1, x0:x1] = np.asarray(img.resize((kw, kh), Image.Resampling.LANCZOS), np.float32)
+    known = np.zeros((h, w), bool)
+    known[y0:y1, x0:x1] = True
+    # pre-fill: the kept part's edges continued outwards, blurred (colours for early steps)
+    kept = view[y0:y1, x0:x1]
+    pad = ((y0, h - y1), (x0, w - x1), (0, 0))
+    filled = np.pad(kept, pad, mode="edge")
+    soft = np.stack([_box_blur(filled[..., c], max(4, min(w, h) // 16)) for c in range(3)], -1)
+    view = np.where(known[..., None], view, soft)
+    region = ~known
+    if request.ring:
+        region |= _within(region, request.ring)
+    result = Image.fromarray(view.round().clip(0, 255).astype(np.uint8), "RGB")
+    return FixCanvasResponse(
+        image_base64=to_b64(result),
+        mask_base64=_mask_png(region.astype(np.float32)),
+        known=[x0, y0, x1, y1],
+        width=w,
+        height=h,
     )
 
 

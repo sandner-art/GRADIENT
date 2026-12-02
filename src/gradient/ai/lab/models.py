@@ -416,6 +416,11 @@ class ExploreBranch(BaseModel):
         description="Fine detail in the region compared with the image (Laplacian variance "
         "ratio): above 1 sharper, below 1 softer",
     )
+    seam: float | None = Field(
+        default=None,
+        description="Edges along the region's border compared with edges just beside it: "
+        "about 1 = no visible seam, above 1.5 a visible one",
+    )
 
 
 class ExploreBranchesResponse(BaseModel):
@@ -747,3 +752,24 @@ class FixUpscaleResponse(BaseModel):
     seed: int
     parameters: dict
     performance_ms: float
+
+
+class FixCanvasRequest(BaseModel):
+    image_base64: str
+    move: Literal["pan", "out"] = Field(..., description="pan: shift the view; out: zoom out")
+    dx: float = Field(default=0, ge=-0.75, le=0.75, description="Pan right (+) or left, × width")
+    dy: float = Field(default=0, ge=-0.75, le=0.75, description="Pan down (+) or up, × height")
+    factor: float = Field(
+        default=1.5, ge=1.1, le=4, description="Zoom out: the view grows this much"
+    )
+    ring: int = Field(
+        default=16, ge=0, le=128, description="Pixels of the kept part redrawn along the seam"
+    )
+
+
+class FixCanvasResponse(BaseModel):
+    image_base64: str = Field(..., description="The new view: the kept part, the rest pre-filled")
+    mask_base64: str = Field(..., description="What to generate: the new part and the ring")
+    known: list[int] = Field(..., description="x0, y0, x1, y1 of the kept part in the view")
+    width: int
+    height: int

@@ -14,11 +14,13 @@ import type {
 	ExploreOp,
 	ExploreStartResponse,
 	ExploreTokensResponse,
+	FixCanvasResponse,
 	FixPasteResponse,
 	FixUpscaleResponse,
 	FixZoomResponse,
 	Text2ImageRequest
 } from '#lib/types.js';
+import { emptyPanorama, placeView, type Panorama } from '#lib/lab/panorama.js';
 import { apiErrorMessage } from '#lib/utils/format.js';
 
 export interface ExploreSession {
@@ -51,6 +53,8 @@ export const explore = $state<{
 	zooms: ZoomFrame[];
 	/** the latest tiled upscale */
 	upscaled: FixUpscaleResponse | null;
+	/** the panorama the pans build (null: no pans yet) */
+	panorama: Panorama | null;
 	start: ExploreStartResponse | null;
 	/** the region as a PNG data URL (white = region); null = the whole image */
 	mask: string | null;
@@ -64,6 +68,7 @@ export const explore = $state<{
 	session: null,
 	zooms: [],
 	upscaled: null,
+	panorama: null,
 	start: null,
 	mask: null,
 	map: null,
@@ -137,6 +142,7 @@ export function openSession(session: ExploreSession) {
 	explore.session = session;
 	explore.zooms = [];
 	explore.upscaled = null;
+	explore.panorama = null;
 	clearResults();
 	explore.step = 0;
 }
@@ -396,6 +402,55 @@ export async function pasteBack(branch: ExploreBranch): Promise<FixPasteResponse
 	explore.step = z.step;
 	await loadImage();
 	return res;
+}
+
+export type CameraMove = { move: 'pan'; dx: number; dy: number } | { move: 'out'; factor: number };
+
+const ARROWS: Record<string, string> = { '1,0': '→', '-1,0': '←', '0,1': '↓', '0,-1': '↑' };
+
+/**
+ * Pan or zoom out: the new view becomes the explored picture, with the new part (and a ring
+ * along the seam) marked to generate from step 0. Pans also build a panorama.
+ */
+export async function cameraMove(m: CameraMove): Promise<boolean> {
+	const s = explore.session;
+	const start = explore.start;
+	if (!s || !start) return false;
+	const res = await run(m.move === 'pan' ? 'Moving the view…' : 'Zooming out…', () =>
+		post<FixCanvasResponse>('/lab/fix/canvas', { image_base64: start.image_base64, ...m })
+	);
+	if (!res) return false;
+	let panorama: Panorama | null = null;
+	if (m.move === 'pan') {
+		try {
+			panorama = await placeView(explore.panorama ?? emptyPanorama(), start.image_base64);
+		} catch (e) {
+			explore.error = apiErrorMessage(e);
+		}
+		if (panorama) {
+			const [x0, y0, x1, y1] = res.known;
+			panorama.fx += x0 === 0 ? res.width - x1 : -x0;
+			panorama.fy += y0 === 0 ? res.height - y1 : -y0;
+		}
+	}
+	const arrow = m.move === 'pan' ? (ARROWS[`${Math.sign(m.dx)},${Math.sign(m.dy)}`] ?? '↗') : '';
+	const label = m.move === 'pan' ? `pan ${arrow}` : `zoom out ×${m.factor}`;
+	const view = `data:image/png;base64,${res.image_base64}`;
+	const longest = Math.max(res.width, res.height);
+	openPicture(view, res.width, res.height, s.base_request, label, longest);
+	explore.panorama = panorama;
+	explore.mask = res.mask_base64;
+	const ok = await loadImage();
+	explore.step = 0; // new content: from the start
+	return ok;
+}
+
+/** The panorama with the current view placed (PNG data URL). */
+export async function panoramaNow(): Promise<string | null> {
+	const p = explore.panorama;
+	const start = explore.start;
+	if (!p || !start) return null;
+	return (await placeView(p, start.image_base64)).image;
 }
 
 /** Upscale the image by tiles: enlarged, each tile's detail redrawn at the model's size. */

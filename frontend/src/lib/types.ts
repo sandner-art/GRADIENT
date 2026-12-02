@@ -713,6 +713,17 @@ export interface ExploreBranch {
 	outside_change: number | null;
 	/** fine detail in the region compared with the image (>1 sharper) */
 	sharpness?: number | null;
+	/** edges on the region's border vs beside it: about 1 = no visible seam */
+	seam?: number | null;
+}
+
+/** Pan or zoom out: the new view, the kept part in place, the region to generate. */
+export interface FixCanvasResponse {
+	image_base64: string;
+	mask_base64: string;
+	known: number[];
+	width: number;
+	height: number;
 }
 
 /** Zoom in: the region with context, upscaled to the model's size. */

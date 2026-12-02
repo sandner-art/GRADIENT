@@ -134,3 +134,55 @@ def test_tiled_upscale(client, tiny_sd):
     assert out["step"] == 3 and out["parameters"]["upscale"]["tile"] == [64, 64]
     assert out["parameters"]["explore_picture"]
     assert _img(out["image_base64"]).shape == (128, 128, 3)
+
+
+def test_pan_and_zoom_out_views(client):
+    pic = _img(_png(_picture()))
+    r = client.post(
+        "/api/v1/lab/fix/canvas", json={"image_base64": _png(pic), "move": "pan", "dx": 0.25}
+    )
+    assert r.status_code == 200, r.text
+    pan = r.json()
+    view, region = _img(pan["image_base64"]), _img(pan["mask_base64"])[..., 0] > 127
+    assert pan["known"] == [0, 0, 96, 128]
+    assert np.abs(view[:, :96] - pic[:, 32:]).max() == 0  # the kept part, moved exactly
+    assert region[:, 80:].all() and not region[:, :80].any()  # the new strip + a 16 px ring
+
+    r = client.post(
+        "/api/v1/lab/fix/canvas",
+        json={"image_base64": _png(pic), "move": "pan", "dx": -0.25, "dy": 0.125},
+    )
+    left = r.json()
+    assert left["known"] == [32, 0, 128, 112]
+    assert np.abs(_img(left["image_base64"])[:112, 32:] - pic[16:, :96]).max() == 0
+
+    r = client.post(
+        "/api/v1/lab/fix/canvas", json={"image_base64": _png(pic), "move": "out", "factor": 2}
+    )
+    out = r.json()
+    region = _img(out["mask_base64"])[..., 0] > 127
+    assert out["known"] == [32, 32, 96, 96]
+    assert not region[48:80, 48:80].any() and region[:32].all() and region[47, 60]
+
+
+def test_outpaint_branches_keep_the_view_and_report_seams(client, tiny_sd):
+    pic = _png(_picture(64))
+    pan = client.post(
+        "/api/v1/lab/fix/canvas",
+        json={"image_base64": pic, "move": "pan", "dx": 0.25, "ring": 8},
+    ).json()
+    r = client.post(
+        "/api/v1/lab/explore/branches",
+        json={
+            "base_request": {**BASE, "model_id": tiny_sd},
+            "source_image_base64": pan["image_base64"],
+            "mask_base64": pan["mask_base64"],
+            "step": 0,
+            "branches": [{"kind": "seed"}, {"kind": "seed"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    view = _img(pan["image_base64"])
+    for b in r.json()["branches"]:
+        assert b["seam"] is not None and b["seam"] > 0
+        assert np.abs(_img(b["image_base64"])[:, :40] - view[:, :40]).max() == 0
