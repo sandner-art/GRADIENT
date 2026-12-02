@@ -388,8 +388,8 @@ def _load_base(
         raise ValueError(f"Can't load {model_id} with {spec.key}: {problem}")
     if source.manifest.get("denoiser_weights") is False and spec.name != "gguf":
         raise ValueError(
-            f"{model_id} was downloaded without its denoiser weights, for GGUF files: choose a "
-            "GGUF under Precision"
+            f"{model_id} was downloaded For GGUF, without its denoiser weights: choose a "
+            "GGUF under Precision (none yet? 'Get a GGUF…' below Precision lists and downloads them)"
         )
     if family == "flux3":
         if vae_id:

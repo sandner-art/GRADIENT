@@ -428,6 +428,7 @@ models:
     description: "Step-distilled FLUX.3 Image Klein (Oct 2026): 5.6B transformer, 16 steps, text-to-image and editing with reference images."
     homepage: https://bfl.ai/models/flux-3-image-klein
     verified: false
+    gguf_repos: [unsloth/flux-3-image-klein-GGUF]
     notes: >-
       A modular diffusers checkpoint (modular_model_index.json). Repo layout checked 2026-12-01: transformer/
       (11.1 GB, 2 shards), text_encoder/ (Qwen3-VL-4B-Instruct, 8.9 GB, with the tokenizer files and
@@ -466,6 +467,7 @@ models:
     description: "Undistilled FLUX.3 Image Klein base (Oct 2026) with classifier-free guidance and negative prompts; for research, fine-tuning and LoRA training."
     homepage: https://bfl.ai/models/flux-3-image-klein
     verified: false
+    gguf_repos: [unsloth/flux-3-image-klein-base-GGUF]
     notes: >-
       Assumed to have the same layout as flux3-klein (not checked). Defaults from BFL's checkpoint table
       (50 steps, guidance 3.5); CFG runs through the pipeline's guider, so a negative prompt works. Meant for

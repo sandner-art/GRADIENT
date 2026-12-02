@@ -48,6 +48,10 @@ class CatalogEntry(BaseModel):
     homepage: str | None = None
     verified: bool = True
     notes: str | None = None
+    gguf_repos: list[str] | None = Field(
+        default=None,
+        description="Hugging Face repos with GGUF files of its denoiser (Precision's 'Get a GGUF')",
+    )
 
     @model_validator(mode="after")
     def _check_source(self) -> "CatalogEntry":

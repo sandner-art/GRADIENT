@@ -99,7 +99,7 @@ def test_find_model_path_blocks_traversal(workspace):
 
 
 def test_delete_rejects_bad_names():
-    for bad in ("", "..", "a/b", ".staging"):
+    for bad in ("", "..", "a/../b", "a//b", "a/.x", "a\\b", ".staging"):
         with pytest.raises(ValueError):
             inventory.delete_local_model("lora", bad)
 

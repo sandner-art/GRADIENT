@@ -93,6 +93,16 @@ def classify_error(exc: BaseException, repo_id: str) -> tuple[str, str]:
     return _classify_one(exc, repo_id)
 
 
+def _account(token: str) -> str | None:
+    """The account a token belongs to (None when Hugging Face can't be asked)."""
+    try:
+        from huggingface_hub import whoami
+
+        return whoami(token=token).get("name")
+    except Exception:
+        return None
+
+
 def _classify_one(exc: BaseException, repo_id: str) -> tuple[str, str]:
     from huggingface_hub.errors import (
         EntryNotFoundError,
@@ -108,12 +118,15 @@ def _classify_one(exc: BaseException, repo_id: str) -> tuple[str, str]:
 
         from huggingface_hub import get_token
 
-        if os.environ.get("GRADIENT_HF_TOKEN") or get_token():
+        token = os.environ.get("GRADIENT_HF_TOKEN") or get_token()
+        if token:
+            account = _account(token)
+            who = f"the Hugging Face account {account!r}" if account else "the token's account"
             return "gated", (
-                f"'{repo_id}' is a gated model and the token used has no access to it. Accept its "
-                f"licence at https://huggingface.co/{repo_id} with the token's account (Check access "
-                "shows which account that is); a fine-grained token also needs 'Read access to "
-                "contents of all public gated repos you can access'."
+                f"'{repo_id}' is a gated model and the token used (of {who}) has no access to "
+                f"it. Accept its licence at https://huggingface.co/{repo_id} signed in as that "
+                "account, or use a token of the account that accepted it; a fine-grained token "
+                "also needs 'Read access to contents of all public gated repos you can access'."
             )
         return "gated", (
             f"'{repo_id}' is a gated model. Accept its licence at https://huggingface.co/{repo_id} "

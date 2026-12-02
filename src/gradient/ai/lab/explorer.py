@@ -27,6 +27,7 @@ also after a restart: recorded trajectories are cached by (settings, path).
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import inspect
 import io
@@ -119,6 +120,8 @@ class Trajectory:
     lora_weight: float | None = None
     #: made from a picture: branches keep its exact pixels outside their region
     pixel_lock: bool = False
+    #: the noise level entering step 0 (the schedule's start)
+    start_sigma: float | None = None
 
     @property
     def steps(self) -> int:
@@ -161,6 +164,7 @@ class TrajectoryRecorder(Probe):
         self.latents: list[list[torch.Tensor]] = []
         self.sigmas: list[float] = []
         self.space: str | None = None
+        self.start: float | None = None
 
     def on_step_end(self, pipe, step, timestep, cb_kwargs):
         latents = cb_kwargs.get("latents")
@@ -169,6 +173,7 @@ class TrajectoryRecorder(Probe):
         sched = pipe.scheduler
         if self.space is None:
             self.space = noise_space(sched)
+            self.start = float(sched.sigmas[0])
         index = sched.step_index
         sigmas = sched.sigmas
         level = float(sigmas[index]) if index is not None and index < len(sigmas) else 0.0
@@ -224,6 +229,39 @@ class RegionLock(Probe):
             out = self.pack(x).to(latents.dtype)
         cb_kwargs["latents"] = out
         return cb_kwargs
+
+
+class FixedSchedule(Probe):
+    """The scheduler runs exactly these σ levels (the final 0 included), whatever its
+    set_timesteps computes from the step count: a branch continues the parent's schedule
+    from its step (FLUX.3's scheduler would shift a given schedule again)."""
+
+    def __init__(self, sigmas: list[float]) -> None:
+        self.sigmas = sigmas
+        self._sched = None
+
+    def attach(self, pipe, entry, total_steps, kwargs):
+        sched = pipe.scheduler
+        original = sched.set_timesteps
+        levels = self.sigmas
+
+        @functools.wraps(original)  # callers check its signature for `sigmas`
+        def set_timesteps(*args, **kw):
+            original(*args, **kw)
+            s = torch.tensor(levels, dtype=torch.float32)
+            sched.sigmas = s
+            train = float(getattr(sched.config, "num_train_timesteps", 1000))
+            sched.timesteps = (s[:-1] * train).to(kw.get("device") or "cpu")
+            sched.num_inference_steps = len(levels) - 1
+            sched._step_index = None
+            sched._begin_index = None
+
+        sched.set_timesteps = set_timesteps
+        self._sched = sched
+
+    def detach(self):
+        if self._sched is not None:
+            self._sched.__dict__.pop("set_timesteps", None)
 
 
 def lowpass(z: torch.Tensor, factor: int) -> torch.Tensor:
@@ -318,9 +356,43 @@ def _pack_like(pipe, z: torch.Tensor, like: torch.Tensor) -> torch.Tensor:
     return pack(z, z.shape[0], z.shape[1], z.shape[2], z.shape[3])
 
 
+def _picture(image_b64: str, req: Text2ImageRequest) -> Image.Image:
+    image = Image.open(io.BytesIO(base64.b64decode(_b64_data(image_b64)))).convert("RGB")
+    return image.resize((req.width, req.height), Image.Resampling.LANCZOS)
+
+
+def _trajectory_by_hand(req: Text2ImageRequest, image_b64: str, pipe) -> Trajectory:
+    """For pipelines that read an input image as a reference (FLUX.3): the picture encoded
+    and noised to each level of the schedule with the seed's own starting noise."""
+    image = _picture(image_b64, req)
+    x0 = pipe.encode_tokens(image, req.height, req.width)
+    eps = pipe.noise_tokens(req.seed, req.height, req.width)
+    levels = pipe.schedule(req.num_inference_steps)
+    n = len(levels) - 1
+    states = [noised("flow", x0, eps, levels[j + 1]) for j in range(n)]
+    return Trajectory(
+        latents=states,
+        sigmas=levels[1:],
+        space="flow",
+        total=n,
+        image=image,
+        request=req,
+        prompt=req.prompt,
+        lora_weight=req.loras[0].weight if req.loras else None,
+        pixel_lock=True,
+        start_sigma=levels[0],
+    )
+
+
 def trajectory_from_image(req: Text2ImageRequest, image_b64: str) -> Trajectory:
     """A trajectory for any picture: its latent noised to each step's level with the seed's
     noise, as if the model had rendered it. Branching, measuring and locking then work on it."""
+    pipe, _entry = get_pipeline(
+        req.model_id, vae_id=req.vae_id, loras=req.loras, embeddings=req.embeddings,
+        quantization=req.quantization,
+    )  # fmt: skip
+    if getattr(pipe, "image_is_reference", False):
+        return _trajectory_by_hand(req, image_b64, pipe)
     capture = NoiseCapture()
     try:
         generate_images(
@@ -333,10 +405,6 @@ def trajectory_from_image(req: Text2ImageRequest, image_b64: str) -> Trajectory:
             "This model's image-to-image doesn't noise its input where GRADIENT can follow it, "
             "so pictures can't be explored with it yet"
         )
-    pipe, _entry = get_pipeline(
-        req.model_id, vae_id=req.vae_id, loras=req.loras, embeddings=req.embeddings,
-        quantization=req.quantization,
-    )  # fmt: skip
     sigmas = capture.sigmas
     n = len(sigmas) - 1
     if n != req.num_inference_steps:
@@ -354,8 +422,7 @@ def trajectory_from_image(req: Text2ImageRequest, image_b64: str) -> Trajectory:
     states = [
         _pack_like(pipe, noised(capture.space, x0, eps, sigmas[j + 1]), layout) for j in range(n)
     ]
-    image = Image.open(io.BytesIO(base64.b64decode(_b64_data(image_b64)))).convert("RGB")
-    image = image.resize((req.width, req.height), Image.Resampling.LANCZOS)
+    image = _picture(image_b64, req)
     return Trajectory(
         latents=[x.float().cpu() for x in states],
         sigmas=sigmas[1:],
@@ -366,6 +433,7 @@ def trajectory_from_image(req: Text2ImageRequest, image_b64: str) -> Trajectory:
         prompt=req.prompt,
         lora_weight=req.loras[0].weight if req.loras else None,
         pixel_lock=True,
+        start_sigma=sigmas[0],
     )
 
 
@@ -473,11 +541,9 @@ def _effective_request(spec: ExploreBase) -> tuple[Text2ImageRequest, str | None
         embeddings=req.embeddings,
         quantization=req.quantization,
     )
-    if getattr(entry.pipeline, "image_is_reference", False):
-        # branches re-noise the estimate and denoise it as image-to-image; FLUX.3 reads an
-        # input image as a reference instead
-        raise ValueError(f"The explorer doesn't support {entry.family or entry.pipeline_class} yet")
     default = (entry.default_scheduler_config or {}).get("_class_name")
+    if not default:  # modular pipelines (FLUX.3) don't keep a scheduler config: their scheduler
+        default = type(getattr(entry.pipeline, "scheduler", None)).__name__
     current = req.scheduler_id if req.scheduler_id and req.scheduler_id != "Default" else default
     if parse_sampler(current or "")[0] not in SUPPORTED_SCHEDULERS:
         compatible = compatible_schedulers(entry)
@@ -561,6 +627,7 @@ def _record_base(req: Text2ImageRequest, spec: ExploreBase) -> Trajectory:
         request=req,
         prompt=req.prompt,
         lora_weight=req.loras[0].weight if req.loras else None,
+        start_sigma=rec.start,
     )
 
 
@@ -619,7 +686,7 @@ def latent_mask(pipe, like: torch.Tensor, mask_b64: str | None, width: int, heig
         return m.expand(1, c, h, w).contiguous()
     if like.ndim == 5:
         return m[:, :, None].expand(1, c, like.shape[2], h, w).contiguous()
-    pack = getattr(pipe, "_pack_latents", None)
+    pack = getattr(pipe, "_pack_mask", None) or getattr(pipe, "_pack_latents", None)
     try:
         packed = pack(m.expand(1, c, h, w).contiguous(), 1, c, h, w)
     except Exception as e:
@@ -713,11 +780,9 @@ def _branch(parent: Trajectory, ops: list[ExploreOp]) -> list[Trajectory]:
         embeddings=req.embeddings,
         quantization=req.quantization,
     )
-    device = pipe._execution_device
-    dtype = weight_dtype(denoiser_of(pipe))
-    image = _unpacked(pipe, x0_estimate(parent, k), req).to(device, dtype)
-    if len(ops) > 1:  # one input per branch (diffusers deprecates duplicating one image)
-        image = image.expand(len(ops), *image.shape[1:]).contiguous()
+    by_hand = bool(getattr(pipe, "image_is_reference", False))
+    if by_hand and op.mix_prompt:
+        raise ValueError("Mixing in a prompt isn't supported for FLUX.3 yet")
     mask = latent_mask(pipe, parent.latents[0], op.mask_base64, req.width, req.height)
     lock = RegionLock(parent.latents, k, mask)
     if op.lock_low:
@@ -738,22 +803,30 @@ def _branch(parent: Trajectory, ops: list[ExploreOp]) -> list[Trajectory]:
 
         region = torch.from_numpy(mask_array(op.mask_base64, req.width, req.height))[None, None]
         probes.append(SpatialGuidance(region, op.guidance_inside, op.guidance_outside))
-    overrides: dict = {"image": image}
-    if op.mix_prompt:
-        overrides.update(_mixed_embeddings(pipe, req, req.prompt, op.mix_prompt, op.mix_weight))
     rec = TrajectoryRecorder()
-    i2i, _ = get_pipeline(
-        req.model_id, task="image2image", vae_id=req.vae_id, loras=req.loras,
-        embeddings=req.embeddings, quantization=req.quantization,
-    )  # fmt: skip
-    result = generate_images(
-        req,
-        task="image2image",
-        strength=branch_strength(n - k, parent.total, start_rounding(i2i)),
-        num_outputs=len(ops),
-        probes=[*probes, rec],
-        call_overrides=overrides,
-    )
+    if by_hand:
+        result = _branch_by_hand(pipe, parent, k, ops, req, probes, rec)
+    else:
+        device = pipe._execution_device
+        dtype = weight_dtype(denoiser_of(pipe))
+        image = _unpacked(pipe, x0_estimate(parent, k), req).to(device, dtype)
+        if len(ops) > 1:  # one input per branch (diffusers deprecates duplicating one image)
+            image = image.expand(len(ops), *image.shape[1:]).contiguous()
+        overrides: dict = {"image": image}
+        if op.mix_prompt:
+            overrides.update(_mixed_embeddings(pipe, req, req.prompt, op.mix_prompt, op.mix_weight))
+        i2i, _ = get_pipeline(
+            req.model_id, task="image2image", vae_id=req.vae_id, loras=req.loras,
+            embeddings=req.embeddings, quantization=req.quantization,
+        )  # fmt: skip
+        result = generate_images(
+            req,
+            task="image2image",
+            strength=branch_strength(n - k, parent.total, start_rounding(i2i)),
+            num_outputs=len(ops),
+            probes=[*probes, rec],
+            call_overrides=overrides,
+        )
     if not rec.latents or len(rec.latents[0]) != n - k:
         got = len(rec.latents[0]) if rec.latents else 0
         raise RuntimeError(f"The branch ran {got} steps instead of {n - k}")
@@ -780,9 +853,34 @@ def _branch(parent: Trajectory, ops: list[ExploreOp]) -> list[Trajectory]:
                 mix_weight=op.mix_weight,
                 lora_weight=op.lora_weight if op.lora_weight is not None else parent.lora_weight,
                 pixel_lock=parent.pixel_lock,
+                start_sigma=parent.start_sigma,
             )
         )
     return out
+
+
+def _branch_by_hand(pipe, parent: Trajectory, k: int, ops: list[ExploreOp], req, probes, rec):
+    """A branch for pipelines that read an input image as a reference (FLUX.3): the estimate
+    at step k noised with each branch's own seed to the level entering step k, then the
+    parent's remaining schedule run from there as a render (the step count stays the parent's,
+    so the transformer sees the same σ levels)."""
+    if parent.space != "flow":
+        raise ValueError("Branching by hand needs a flow-matching model")
+    entry = parent.start_sigma if k == 0 else parent.sigmas[k - 1]
+    if entry is None:
+        raise ValueError("This trajectory doesn't know its starting noise level")
+    x0 = x0_estimate(parent, k) if k > 0 else torch.zeros_like(parent.latents[0])
+    z = torch.cat(
+        [noised("flow", x0, pipe.noise_tokens(o.seed, req.height, req.width), entry) for o in ops]
+    )
+    grid = pipe.tokens_to_grid(z, req.height, req.width)
+    return generate_images(
+        req,
+        task="text2image",
+        num_outputs=len(ops),
+        probes=[FixedSchedule([entry, *parent.sigmas[k:]]), *probes, rec],
+        call_overrides={"latents": grid},
+    )
 
 
 def start_rounding(pipe) -> str:

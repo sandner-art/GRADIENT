@@ -387,6 +387,65 @@ class Flux3Pipeline:
         x = (x - mean) / std
         return x.permute(0, 2, 3, 1).reshape(b, (h // 2) * (w // 2), c * 4).to(grid.dtype)
 
+    def _pack_mask(self, m, b: int, c: int, h: int, w: int):
+        """A region mask (b, c, h, w) in the token layout: the 2 x 2 patchify only (no VAE
+        normalization: a mask isn't a latent)."""
+        x = m.reshape(b, c, h // 2, 2, w // 2, 2).permute(0, 1, 3, 5, 2, 4)
+        return x.reshape(b, c * 4, (h // 2) * (w // 2)).transpose(1, 2).contiguous()
+
+    def tokens_to_grid(self, tokens: torch.Tensor, height: int, width: int) -> torch.Tensor:
+        """(B, seq, C) tokens -> (B, C, h, w): the form the pipeline takes `latents` in."""
+        h = height // (self.vae_scale_factor * 2)
+        w = width // (self.vae_scale_factor * 2)
+        b, n, c = tokens.shape
+        return tokens.transpose(1, 2).reshape(b, c, h, w)
+
+    @torch.no_grad()
+    def encode_tokens(self, image, height: int, width: int) -> torch.Tensor:
+        """A picture as the pipeline's clean latent tokens (1, seq, C): VAE mode, 2 x 2
+        patchify, batch-norm normalized, as FLUX.3 encodes its reference images."""
+        import numpy as np
+
+        vae = self._modular.vae
+        img = image.convert("RGB").resize((width, height))
+        x = torch.from_numpy(np.asarray(img, np.float32) / 127.5 - 1).permute(2, 0, 1)[None]
+        device = next(vae.parameters()).device
+        raw = vae.encode(x.to(device, vae.dtype)).latent_dist.mode().float()
+        b, c, h, w = raw.shape
+        z = raw.reshape(b, c, h // 2, 2, w // 2, 2).permute(0, 1, 3, 5, 2, 4)
+        z = z.reshape(b, c * 4, h // 2, w // 2)
+        mean, std = self._bn(z)
+        z = (z - mean) / std
+        return z.flatten(2).transpose(1, 2).float().cpu()
+
+    def noise_tokens(self, seed: int, height: int, width: int, device=None) -> torch.Tensor:
+        """The starting noise of a render with this seed, as tokens (1, seq, C) on the CPU
+        (drawn as the pipeline draws it: float32, on the generator's device)."""
+        from diffusers.utils.torch_utils import randn_tensor
+
+        device = torch.device(device or self._device)
+        gen_device = "cpu" if device.type == "mps" else device
+        generator = torch.Generator(device=gen_device).manual_seed(int(seed))
+        shape = (
+            1,
+            int(self._modular.num_channels_latents),
+            height // (self.vae_scale_factor * 2),
+            width // (self.vae_scale_factor * 2),
+        )
+        z = randn_tensor(shape, generator=generator, device=device, dtype=torch.float32)
+        return z.flatten(2).transpose(1, 2).float().cpu()
+
+    def schedule(self, steps: int) -> list[float]:
+        """The σ levels a render of `steps` steps runs through (with the final 0), as the
+        pipeline's timesteps step sets them."""
+        import copy
+
+        import numpy as np
+
+        sched = copy.deepcopy(self._modular.scheduler)
+        sched.set_timesteps(sigmas=np.linspace(1.0, 1 / steps, steps), device="cpu")
+        return [float(v) for v in sched.sigmas]
+
     # ---- the call
     def __call__(
         self,

@@ -57,11 +57,32 @@ async def get_quantization_options(model_id: str | None = None):
     from gradient.ai.diffusion import quantization
 
     family, single_file = loading.model_profile(model_id) if model_id else (None, False)
+    needs_gguf, gguf_repos = False, []
+    if model_id:
+        try:
+            source = loading.resolve_model_source(model_id)
+            needs_gguf = source.manifest.get("denoiser_weights") is False
+            gguf_repos = _gguf_repos(source.manifest.get("catalog_id"), family)
+        except ValueError:
+            pass
     return {
         "model_family": family,
         "single_file": single_file,
         "options": quantization.options(family, single_file),
+        "needs_gguf": needs_gguf,  # downloaded "For GGUF": renders only with a GGUF file
+        "gguf_repos": gguf_repos,  # where GGUF files of its denoiser are published
     }
+
+
+def _gguf_repos(catalog_id: str | None, family: str | None) -> list[str]:
+    """The catalog's GGUF repos for this model (by its catalog id, else by its family)."""
+    from gradient.model_manager.catalog import load_catalog
+
+    entries = load_catalog()
+    by_id = [e for e in entries if catalog_id and e.id == catalog_id and e.gguf_repos]
+    if by_id:
+        return list(by_id[0].gguf_repos or [])
+    return sorted({r for e in entries if family and e.family == family for r in e.gguf_repos or []})
 
 
 @router.get("/system/models/loras", response_model=list[str], tags=["System Info"])

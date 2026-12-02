@@ -68,3 +68,41 @@ def test_save_the_token(client, hub):
     r = client.post("/api/v1/models/hf-token", json={"token": "hf_new"})
     assert r.status_code == 200 and hub["login"] == "hf_new" and r.json()["user"] == "quant"
     assert client.post("/api/v1/models/hf-token", json={"token": "hf_bad"}).status_code == 400
+
+
+def test_gguf_files_of_a_repo_are_listed(client, monkeypatch):
+    """Precision's 'Get a GGUF' lists a repo's .gguf files, in sub-folders too, with sizes."""
+    from huggingface_hub import HfApi
+    from huggingface_hub.hf_api import RepoFile, RepoFolder
+
+    def tree(self, repo_id, recursive=False, token=None, **kw):
+        assert repo_id == "someone/flux-3-gguf" and recursive
+        return [
+            RepoFolder(path="Q4", oid="a", type="directory"),
+            RepoFile(path="Q4/flux-3-Q4_K_M.gguf", size=3 * 1024**3, oid="b", type="file"),
+            RepoFile(path="flux-3-Q8_0.gguf", size=6 * 1024**3, oid="c", type="file"),
+            RepoFile(path="README.md", size=10, oid="d", type="file"),
+        ]
+
+    monkeypatch.setattr(HfApi, "list_repo_tree", tree)
+    r = client.get("/api/v1/models/hf-files", params={"repo_id": "someone/flux-3-gguf"})
+    assert r.status_code == 200, r.text
+    assert r.json() == [
+        {"path": "Q4/flux-3-Q4_K_M.gguf", "size_gb": 3.0},
+        {"path": "flux-3-Q8_0.gguf", "size_gb": 6.0},
+    ]
+
+
+def test_gated_download_error_names_the_tokens_account(monkeypatch):
+    """With several Hugging Face accounts, the error says which one the token belongs to."""
+    import httpx
+    import huggingface_hub
+    from huggingface_hub.errors import GatedRepoError
+
+    from gradient.model_manager import hf_worker
+
+    monkeypatch.setenv("GRADIENT_HF_TOKEN", "hf_test")
+    monkeypatch.setattr(huggingface_hub, "whoami", lambda token=None: {"name": "work-account"})
+    response = httpx.Response(403, request=httpx.Request("GET", "https://huggingface.co/x"))
+    kind, message = hf_worker._classify_one(GatedRepoError("gated", response=response), "bfl/x")
+    assert kind == "gated" and "'work-account'" in message and "bfl/x" in message

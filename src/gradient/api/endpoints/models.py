@@ -75,7 +75,7 @@ async def get_local_models(type: ModelType | None = Query(None)):
     return result
 
 
-@router.delete("/models/local/{model_type}/{name}", summary="Delete an installed model")
+@router.delete("/models/local/{model_type}/{name:path}", summary="Delete an installed model")
 async def delete_local_model(model_type: ModelType = Path(...), name: str = Path(...)):
     if model_type in ("diffusers", "checkpoints"):
         await run_gpu_task(loading.unload_model, name)
@@ -361,3 +361,25 @@ async def save_hf_token(body: TokenIn):
         if current == token
         else f"Saved, but {source} comes first: remove it there for the saved token to be used.",
     }
+
+
+@router.get("/models/hf-files", summary="Files of a Hugging Face repo with a suffix, with sizes")
+async def list_hf_files(repo_id: str = Query(..., min_length=3), suffix: str = Query(".gguf")):
+    """E.g. the GGUF files of a repo, to pick one: `path` (as `files` of a download), `size_gb`."""
+    token = _configured_token()[0]
+
+    def listing() -> list[dict]:
+        from huggingface_hub import HfApi
+        from huggingface_hub.hf_api import RepoFile
+
+        items = HfApi().list_repo_tree(repo_id, recursive=True, token=token)
+        return [
+            {"path": f.path, "size_gb": round((f.size or 0) / 1024**3, 2)}
+            for f in items
+            if isinstance(f, RepoFile) and f.path.lower().endswith(suffix.lower())
+        ]
+
+    try:
+        return await asyncio.to_thread(listing)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not list {repo_id}: {e}") from e

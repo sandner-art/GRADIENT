@@ -134,18 +134,6 @@ def test_listed_and_downloaded_as_a_diffusers_model(tiny_flux3):
     assert infer_type_from_repo_files("black-forest-labs/flux-3-image-klein", files) == "diffusers"
 
 
-def test_explorer_says_it_does_not_support_flux3(tiny_flux3):
-    import pytest
-
-    from gradient.ai.diffusion.models import Text2ImageRequest
-    from gradient.ai.lab.explorer import _effective_request
-    from gradient.ai.lab.models import ExploreBase
-
-    spec = ExploreBase(base_request=Text2ImageRequest(model_id=tiny_flux3, **BASE))
-    with pytest.raises(ValueError, match="doesn't support flux3"):
-        _effective_request(spec)
-
-
 def _write_gguf(model_dir, target):
     """The tiny FLUX.3 transformer as a GGUF file (Q8_0 where the shapes allow)."""
     import pytest

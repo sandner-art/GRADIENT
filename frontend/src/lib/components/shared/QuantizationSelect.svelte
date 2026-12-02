@@ -7,33 +7,43 @@
 	import { get } from '#lib/apiClient.js';
 	import type { QuantOption } from '#lib/types.js';
 
+	interface QuantInfo {
+		options: QuantOption[];
+		/** downloaded "For GGUF": renders only with a GGUF file */
+		needs_gguf?: boolean;
+		/** where GGUF files of its denoiser are published */
+		gguf_repos?: string[];
+	}
 	// a request cache, not UI state
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
-	const cache = new Map<string, Promise<QuantOption[]>>();
-	/** The options (for a model, when given), fetched once per model (refresh: pass true). */
-	export function quantOptions(
-		refresh = false,
-		modelId: string | null = null
-	): Promise<QuantOption[]> {
+	const cache = new Map<string, Promise<QuantInfo>>();
+	/** Everything about a model's precisions, fetched once per model (refresh: pass true). */
+	export function quantInfo(refresh = false, modelId: string | null = null): Promise<QuantInfo> {
 		const key = modelId ?? '';
 		if (refresh || !cache.has(key)) {
 			const query = modelId ? `?model_id=${encodeURIComponent(modelId)}` : '';
 			cache.set(
 				key,
-				get<{ options: QuantOption[] }>(`/system/quantization${query}`)
-					.then((r) => r.options)
-					.catch(() => {
-						cache.delete(key);
-						return [];
-					})
+				get<QuantInfo>(`/system/quantization${query}`).catch(() => {
+					cache.delete(key);
+					return { options: [] };
+				})
 			);
 		}
 		return cache.get(key)!;
+	}
+	/** The options (for a model, when given). */
+	export function quantOptions(
+		refresh = false,
+		modelId: string | null = null
+	): Promise<QuantOption[]> {
+		return quantInfo(refresh, modelId).then((r) => r.options);
 	}
 </script>
 
 <script lang="ts">
 	import * as ui from '#lib/lab/ui.js';
+	import GgufPicker from './GgufPicker.svelte';
 
 	interface Props {
 		id: string;
@@ -55,6 +65,10 @@
 	}: Props = $props();
 
 	let options = $state<QuantOption[]>([]);
+	let needsGguf = $state(false);
+	let ggufRepos = $state<string[]>([]);
+	let reread = $state(0); // > 0: fetch the options again (a GGUF may have arrived)
+	const hasGguf = $derived(options.some((o) => o.value.startsWith('gguf:') && o.available));
 	let resetNote = $state<string | null>(null);
 
 	const base = $derived((value ?? '').replace(/\+text$/, ''));
@@ -66,9 +80,12 @@
 		const model = modelId;
 		const wanted = base; // also re-check when the value is set from outside (Use settings)
 		let stale = false;
-		quantOptions(false, model).then((opts) => {
+		quantInfo(reread > 0, model).then((info) => {
 			if (stale) return;
+			const opts = info.options;
 			options = opts;
+			needsGguf = !!info.needs_gguf;
+			ggufRepos = info.gguf_repos ?? [];
 			const chosen = opts.find((o) => o.value === wanted);
 			if (wanted && chosen && !chosen.available && allowDefault) {
 				resetNote = `${chosen.label} can't be used for ${model ?? 'this model'} (${chosen.reason}); back to the model default.`;
@@ -89,7 +106,13 @@
 
 <div>
 	<label for={id} class={ui.label}>{label}</label>
-	<select {id} class={ui.input} value={base} onchange={(e) => set(e.currentTarget.value, text)}>
+	<select
+		{id}
+		class={ui.input}
+		value={base}
+		onfocus={() => needsGguf && !hasGguf && reread++}
+		onchange={(e) => set(e.currentTarget.value, text)}
+	>
 		{#if allowDefault}<option value="">Model default</option>{/if}
 		{#each options as o (o.value)}
 			<option value={o.value} disabled={!o.available} title={o.reason ?? o.about}
@@ -103,6 +126,18 @@
 			Text encoders too
 		</label>
 		{#if current?.about}<p class={ui.help}>{current.about}</p>{/if}
+	{/if}
+	{#if needsGguf && !hasGguf}
+		<p class="mt-1 text-xs text-amber-700 dark:text-amber-400">
+			This model was downloaded <i>For GGUF</i> (without its denoiser): it renders with a GGUF file, and
+			none for it is downloaded yet.
+		</p>
+	{/if}
+	{#if ggufRepos.length && (needsGguf || !hasGguf)}
+		<GgufPicker
+			repos={ggufRepos}
+			onstarted={() => setTimeout(() => quantInfo(true, modelId), 1000)}
+		/>
 	{/if}
 	{#if resetNote}<p class="mt-1 text-xs text-amber-700 dark:text-amber-400" role="status">
 			{resetNote}

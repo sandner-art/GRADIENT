@@ -296,3 +296,47 @@ def test_a_download_without_denoiser_needs_a_gguf(client, tiny_sd, workspace):
     assert r.status_code == 200, r.text
     assert r.json()["images"][0]["parameters"]["quantization"] == "gguf:tiny-unet-Q8_0.gguf"
     shutil.rmtree(lean)
+
+
+def test_precision_says_a_for_gguf_model_needs_one(client, tiny_flux3, workspace):
+    """A model downloaded For GGUF: Precision says so and where its GGUF files are published,
+    and a GGUF put in a sub-folder of checkpoints by hand is listed, loads and can be deleted."""
+    import shutil
+
+    from test_flux3 import _write_gguf
+
+    from gradient.model_manager import manifest
+    from gradient.model_manager.inventory import manifest_key
+
+    src = workspace / "models" / "diffusers" / tiny_flux3
+    lean = workspace / "models" / "diffusers" / "tiny-flux3-for-gguf"
+    shutil.copytree(src, lean)
+    for f in (lean / "transformer").glob("diffusion_pytorch_model*"):
+        f.unlink()
+    key = manifest_key("diffusers", lean.name)
+    try:
+        manifest.set_entry(key, {"denoiser_weights": False, "catalog_id": "flux3-klein"})
+        info = client.get("/api/v1/system/quantization", params={"model_id": lean.name}).json()
+        assert info["needs_gguf"] is True
+        assert info["gguf_repos"] == ["unsloth/flux-3-image-klein-GGUF"]
+        manifest.set_entry(key, {"denoiser_weights": False})  # added by hand: by its family
+        info = client.get("/api/v1/system/quantization", params={"model_id": lean.name}).json()
+        assert "unsloth/flux-3-image-klein-base-GGUF" in info["gguf_repos"]
+        full = client.get("/api/v1/system/quantization", params={"model_id": tiny_flux3}).json()
+        assert full["needs_gguf"] is False
+
+        nested = workspace / "models" / "checkpoints" / "flux3" / "tiny-flux3-Q8_0.gguf"
+        nested.parent.mkdir(parents=True, exist_ok=True)
+        _write_gguf(src, nested)
+        info = client.get("/api/v1/system/quantization", params={"model_id": lean.name}).json()
+        gguf = [o for o in info["options"] if o["value"] == "gguf:flux3/tiny-flux3-Q8_0.gguf"]
+        assert gguf and gguf[0]["available"], info["options"]
+        r = render(client, lean.name, quantization="gguf:flux3/tiny-flux3-Q8_0.gguf")
+        assert r.status_code == 200, r.text
+        r = client.delete("/api/v1/models/local/checkpoints/flux3/tiny-flux3-Q8_0.gguf")
+        assert r.status_code == 200, r.text
+        assert not nested.exists()
+    finally:
+        manifest.remove_entry(key)
+        shutil.rmtree(lean, ignore_errors=True)
+        shutil.rmtree(workspace / "models" / "checkpoints" / "flux3", ignore_errors=True)

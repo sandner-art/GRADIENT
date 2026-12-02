@@ -71,6 +71,7 @@ def iter_type_dirs(model_type: str) -> list[Path]:
 
 
 NESTED_DEPTH = 4  # sub-folder levels searched in ComfyUI / A1111 folders
+_NESTED = Location(Path("."), layout="comfyui")  # walks a folder like another app's
 
 
 def _model_dir(item: Path, model_type: str) -> bool:
@@ -81,15 +82,20 @@ def _model_dir(item: Path, model_type: str) -> bool:
 
 
 def _candidates(loc: Location, type_dir: Path, model_type: str) -> list[tuple[str, Path]]:
-    """(name, path) of the entries to classify: the folder's children, and in other apps'
-    layouts the weight files in its sub-folders too (named by their relative path)."""
+    """(name, path) of the entries to classify: the folder's children, and the weight files in
+    its sub-folders too (named by their relative path): in other apps' layouts every folder
+    that isn't a model, in GRADIENT's those that aren't (a GGUF put in checkpoints/flux3/)."""
     try:
         children = sorted(type_dir.iterdir())
     except OSError as e:
         logger.error("Cannot scan %s: %s", type_dir, e)
         return []
     if not loc.nested:
-        return [(c.name, c) for c in children]
+        out = [(c.name, c) for c in children]
+        for c in children:
+            if c.is_dir() and not _is_hidden(c) and _classify(c, model_type) is None:
+                out += [(f"{c.name}/{n}", i) for n, i in _candidates(_NESTED, c, model_type)]
+        return sorted(out)
     out: list[tuple[str, Path]] = []
     stack = [(type_dir, children, 0)]
     while stack:
@@ -221,8 +227,10 @@ def get_manifest_meta(model_type: str, name: str) -> dict:
 
 
 def delete_local_model(model_type: ModelType, name: str) -> Path:
-    """Delete a model folder/file inside a configured models dir. Returns the deleted path."""
-    if not name or "/" in name or "\\" in name or name in (".", "..") or _is_hidden(Path(name)):
+    """Delete a model folder/file inside a configured models dir (a name may hold sub-folders,
+    as listed: flux3/x.gguf). Returns the deleted path."""
+    parts = name.split("/") if name and "\\" not in name else []
+    if not parts or any(not p or p in (".", "..") or p.startswith(".") for p in parts):
         raise ValueError(f"Invalid model name: {name!r}")
     for loc, type_dir in type_dirs(model_type):
         path = type_dir / name
