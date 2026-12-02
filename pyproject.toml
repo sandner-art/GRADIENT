@@ -48,7 +48,7 @@ dependencies = [
     "umap-learn>=0.5.12",
     # --- Depth Anything 3 (vendored network code, Refocus) ---
     "einops>=0.8",
-    "omegaconf>=2.3",
+    "omegaconf>=2.3,<2.5",  # the DA3 code registers a resolver the 2.4 way (deprecated)
     "addict>=2.4",
     # --- Persistence ---
     "sqlalchemy[asyncio]>=2.1",

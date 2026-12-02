@@ -197,3 +197,31 @@ def tiny_depth(workspace):
         image_std=[0.229, 0.224, 0.225],
     ).save_pretrained(target)
     return "depth-tiny"
+
+
+@pytest.fixture(scope="session")
+def tiny_da3(workspace):
+    """Depth Anything 3 Small with random weights, saved as the Hub checkpoints are (the API
+    wrapper's "model.*" keys, tied tensors once), in the vision folder. Built with the
+    vendored network code."""
+    import json
+
+    import torch
+    from safetensors.torch import save_file
+
+    from gradient.ai.lab import depth
+
+    target = workspace / "models" / "vision" / "zz-da3-small"  # sorts after depth-tiny
+    if not (target / "model.safetensors").is_file():
+        create_object, omegaconf = depth._vendored()
+        torch.manual_seed(0)
+        net = create_object(omegaconf.load(depth.DA3_CONFIGS / "da3-small.yaml")).eval()
+        seen, state = set(), {}
+        for k, v in net.state_dict().items():
+            if v.data_ptr() not in seen:
+                seen.add(v.data_ptr())
+                state["model." + k] = v.contiguous()
+        target.mkdir(parents=True, exist_ok=True)
+        save_file(state, str(target / "model.safetensors"))
+        (target / "config.json").write_text(json.dumps({"model_name": "da3-small"}))
+    return "zz-da3-small"

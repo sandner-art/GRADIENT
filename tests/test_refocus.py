@@ -166,3 +166,22 @@ def test_da3_input_size_and_nearness():
     assert near.shape == (100, 200)
     assert near[60, 10] > near[60, 100] > near[60, 190]  # inverse depth: left is near
     assert near[5, 10] < 1e-3 and near[5, 10] <= near[60, 190]  # sky: the farthest
+
+
+def test_refocus_with_depth_anything_3(client, tiny_da3):
+    """The vendored DA3 network through GRADIENT's loader and the Refocus endpoint."""
+    assert tiny_da3 in client.get("/api/v1/lab/depth-models").json()
+    r = client.post(
+        "/api/v1/lab/fix/refocus",
+        json={
+            "image_base64": _png(_checks()),
+            "mask_base64": _left(),
+            "depth_model": tiny_da3,
+            "aperture": 16,
+        },
+    )
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["depth_model"] == tiny_da3 and out["note"] is None
+    depth_map = _img(out["depth_base64"])[..., 0]
+    assert depth_map.shape == (96, 96) and depth_map.max() > depth_map.min()
