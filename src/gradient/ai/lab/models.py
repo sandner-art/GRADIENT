@@ -237,6 +237,13 @@ class ExploreOp(BaseModel):
     lora_weight: float | None = Field(
         default=None, description="Weight of the (first) LoRA while branching (null: as set)"
     )
+    lock_low: int | None = Field(
+        default=None,
+        ge=2,
+        le=16,
+        description="Keep the region's coarse structure: below 1/lock_low of the latent "
+        "resolution it stays the parent's; only finer detail is new (zoom, deblur)",
+    )
     label: str | None = None
 
 
@@ -244,6 +251,12 @@ class ExploreBase(BaseModel):
     base_request: Text2ImageRequest = Field(..., description="The render to explore")
     init_image_base64: str | None = Field(
         default=None, description="Explore an image-to-image render: its input image"
+    )
+    source_image_base64: str | None = Field(
+        default=None,
+        description="Explore this picture instead of rendering base_request (any image: "
+        "a photo, an upload, a relit or imported image). base_request gives the model, prompt, "
+        "size, steps, sampler and seed (the noise). Branches keep its pixels outside the region.",
     )
     strength: float | None = Field(default=None, gt=0, le=1, description="Its strength")
     path: list[ExploreOp] = Field(
@@ -381,6 +394,13 @@ class ExploreBranchesRequest(ExploreBase):
     mask_base64: str | None = None
     step: int = Field(..., ge=0)
     branches: list[ExploreBranchSpec] = Field(..., min_length=1, max_length=12)
+    lock_low: int | None = Field(
+        default=None,
+        ge=2,
+        le=16,
+        description="Every branch keeps the region's coarse structure (below 1/lock_low of the "
+        "latent resolution); only finer detail is new",
+    )
     feature_model: str | None = None
 
 

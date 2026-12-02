@@ -3,8 +3,14 @@
 // "use these settings" from the gallery into the render forms.
 
 import type { GalleryFilter, ImageToImageRequest, Text2ImageRequest } from '#lib/types.js';
-import { lab } from '#lib/lab/labState.svelte.js';
-import { loadImage, openFromParams } from '#lib/lab/explore.svelte.js';
+import { baseProblem, baseRequest, lab } from '#lib/lab/labState.svelte.js';
+import {
+	loadImage,
+	openFromParams,
+	openPicture,
+	requestFromParams
+} from '#lib/lab/explore.svelte.js';
+import { apiErrorMessage } from '#lib/utils/format.js';
 import { i2iFormStore } from '#lib/stores/i2iFormStore.js';
 import { t2iFormStore } from '#lib/stores/t2iFormStore.js';
 
@@ -175,11 +181,72 @@ export function sendToLab(params: Record<string, unknown>) {
 	notify(`Settings loaded into the Lab${notes.length ? ` (${notes.join('; ')})` : ''}`, 'success');
 }
 
-/** Explore a saved image (or continue its explorer path) in the Lab's Explorer. */
-export function exploreImage(params: Record<string, unknown>, source: string) {
+/**
+ * Explore a saved image (or continue its explorer path) in the Lab's Explorer. When its
+ * settings can't be replayed (an image-to-image render, a branch of a picture, no settings)
+ * and the image is at hand, it is explored as a picture instead.
+ */
+export function exploreImage(params: Record<string, unknown>, source: string, imageUrl?: string) {
 	const problem = openFromParams(params, source);
+	if (problem && imageUrl) {
+		notify('Exploring it as a picture: its steps are made from the image itself', 'info');
+		void explorePicture(imageUrl, source, params);
+		return;
+	}
 	if (problem) {
 		notify(problem, 'error');
+		return;
+	}
+	lab.tool = 'explore';
+	goTo('lab');
+	void loadImage();
+}
+
+/** An image URL (object URL, data URL or API path) as a data URL. */
+async function toDataUrl(imageUrl: string): Promise<string> {
+	const blob = await (await fetch(imageUrl)).blob();
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve(String(reader.result));
+		reader.onerror = () => reject(reader.error);
+		reader.readAsDataURL(blob);
+	});
+}
+
+function imageSize(src: string): Promise<{ width: number; height: number }> {
+	return new Promise((resolve, reject) => {
+		const img = new Image();
+		img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+		img.onerror = () => reject(new Error("The picture couldn't be read"));
+		img.src = src;
+	});
+}
+
+/**
+ * Explore any picture in the Lab's Explorer (lock to any image): its steps are made from the
+ * picture. Saved GRADIENT settings give the model and prompt; otherwise the Lab's do.
+ */
+export async function explorePicture(
+	imageUrl: string,
+	source: string,
+	params: Record<string, unknown> = {}
+) {
+	try {
+		const saved = requestFromParams(params);
+		let request = saved;
+		if (!saved.model_id || !saved.prompt) {
+			const problem = baseProblem();
+			if (problem) {
+				notify(`${problem} The Lab's model and prompt guide the new parts.`, 'error');
+				return;
+			}
+			request = baseRequest();
+		}
+		const dataUrl = await toDataUrl(imageUrl);
+		const { width, height } = await imageSize(dataUrl);
+		openPicture(dataUrl, width, height, request, source);
+	} catch (e) {
+		notify(apiErrorMessage(e), 'error');
 		return;
 	}
 	lab.tool = 'explore';
@@ -192,13 +259,7 @@ export async function useAsInitImage(
 	params: Record<string, unknown>,
 	opts: { strength?: number; note?: string } = {}
 ) {
-	const blob = await (await fetch(imageUrl)).blob();
-	const dataUrl: string = await new Promise((resolve, reject) => {
-		const reader = new FileReader();
-		reader.onload = () => resolve(String(reader.result));
-		reader.onerror = () => reject(reader.error);
-		reader.readAsDataURL(blob);
-	});
+	const dataUrl = await toDataUrl(imageUrl);
 	const settings = settingsFrom(params, false);
 	i2iFormStore.update((s) => ({
 		...s,

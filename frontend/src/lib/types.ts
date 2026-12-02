@@ -611,12 +611,16 @@ export interface ExploreOp {
 	mix_weight: number;
 	lora_weight: number | null;
 	label: string | null;
+	/** the region keeps the parent's coarse structure (blocks of this many latent pixels) */
+	lock_low?: number | null;
 }
 
 export interface ExploreBaseBody {
 	base_request: Text2ImageRequest;
 	init_image_base64: string | null;
 	strength: number | null;
+	/** explore this picture instead of rendering base_request */
+	source_image_base64?: string | null;
 	path: ExploreOp[];
 }
 

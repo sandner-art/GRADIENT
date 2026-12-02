@@ -112,6 +112,8 @@ class Trajectory:
     mix_prompt: str | None = None
     mix_weight: float = 0.5
     lora_weight: float | None = None
+    #: made from a picture: branches keep its exact pixels outside their region
+    pixel_lock: bool = False
 
     @property
     def steps(self) -> int:
@@ -174,15 +176,32 @@ class TrajectoryRecorder(Probe):
 
 
 class RegionLock(Probe):
-    """After each step, copy everything outside the region from a recorded trajectory."""
+    """After each step, copy everything outside the region from a recorded trajectory.
+
+    With `low` (a factor f), the region's coarse structure is the reference's too: below 1/f
+    of the latent resolution the latents are replaced by the reference's, so only finer
+    detail (and its noise) is new."""
 
     tensor_inputs = ("latents",)
     needs_fixed_latents = True
 
-    def __init__(self, reference: list[torch.Tensor], start: int, mask: torch.Tensor) -> None:
+    def __init__(
+        self,
+        reference: list[torch.Tensor],
+        start: int,
+        mask: torch.Tensor,
+        low: int | None = None,
+        unpack=None,
+        pack=None,
+        inner: torch.Tensor | None = None,
+    ) -> None:
         self.reference = reference
         self.start = start
         self.mask = mask
+        self.low = low
+        self.unpack = unpack  # callback layout -> (B, C, H, W)
+        self.pack = pack  # and back
+        self.inner = inner  # the region in (B, C, H, W)
 
     def on_step_end(self, pipe, step, timestep, cb_kwargs):
         latents = cb_kwargs.get("latents")
@@ -191,8 +210,25 @@ class RegionLock(Probe):
             return cb_kwargs
         ref = self.reference[i].to(latents.device, latents.dtype)
         m = self.mask.to(latents.device, latents.dtype)
-        cb_kwargs["latents"] = latents * m + ref * (1 - m)
+        out = latents * m + ref * (1 - m)
+        if self.low:
+            x = self.unpack(out).float()
+            r = self.unpack(ref).float()
+            inner = self.inner.to(x.device, x.dtype)
+            x = x + inner * (lowpass(r, self.low) - lowpass(x, self.low))
+            out = self.pack(x).to(latents.dtype)
+        cb_kwargs["latents"] = out
         return cb_kwargs
+
+
+def lowpass(z: torch.Tensor, factor: int) -> torch.Tensor:
+    """The coarse part of latents (B, C, H, W) or (B, C, T, H, W): averaged over factor ×
+    factor cells and smoothly upsampled back."""
+    if z.ndim == 5:
+        return torch.stack([lowpass(z[:, :, t], factor) for t in range(z.shape[2])], dim=2)
+    h, w = z.shape[-2:]
+    coarse = F.avg_pool2d(z, factor, ceil_mode=True, count_include_pad=False)
+    return F.interpolate(coarse, size=(h, w), mode="bilinear", align_corners=False)
 
 
 def x0_estimate(t: Trajectory, k: int) -> torch.Tensor:
@@ -205,6 +241,157 @@ def x0_estimate(t: Trajectory, k: int) -> torch.Tensor:
     if t.space == "vp":  # to σ-space: x·√(1+σ²) = x0 + σε
         x, prev = x * math.sqrt(1 + s * s), prev * math.sqrt(1 + sp * sp)
     return preview.estimate_x0(x, prev, s, sp)
+
+
+# --------------------------------------------------------------------------- from a picture
+class _Captured(Exception):
+    pass
+
+
+class NoiseCapture(Probe):
+    """Image-to-image at strength 1, stopped where the pipeline noises its input (before any
+    model step): the picture's latent and the noise in the pipeline's own format, and its σ
+    schedule. Works for pipelines whose scheduler noises through add_noise or scale_noise."""
+
+    def __init__(self) -> None:
+        self.x0: torch.Tensor | None = None
+        self.noise: torch.Tensor | None = None
+        self.sigmas: list[float] = []
+        self.space: str | None = None
+        self._patched: list = []
+
+    def attach(self, pipe, entry, total_steps, kwargs):
+        sched = pipe.scheduler
+
+        def grab(sample, noise):
+            self.x0 = sample.detach().float().cpu().clone()
+            self.noise = noise.detach().float().cpu().clone()
+            self.sigmas = [float(v) for v in sched.sigmas]
+            self.space = noise_space(sched)
+            raise _Captured
+
+        if hasattr(sched, "add_noise"):
+
+            def add_noise(*args, **kw):
+                sample = args[0] if args else kw["original_samples"]
+                noise = args[1] if len(args) > 1 else kw["noise"]
+                grab(sample, noise)
+
+            sched.add_noise = add_noise
+            self._patched.append("add_noise")
+        if hasattr(sched, "scale_noise"):
+
+            def scale_noise(*args, **kw):
+                sample = args[0] if args else kw["sample"]
+                noise = args[2] if len(args) > 2 else kw.get("noise")
+                grab(sample, noise)
+
+            sched.scale_noise = scale_noise
+            self._patched.append("scale_noise")
+        self._sched = sched
+
+    def detach(self):
+        for name in self._patched:
+            self._sched.__dict__.pop(name, None)
+
+
+def noised(space: str, x0: torch.Tensor, eps: torch.Tensor, sigma: float) -> torch.Tensor:
+    """x0 at noise level σ in the trajectory's space (as the pipeline keeps its latents)."""
+    if space == "flow":
+        return (1 - sigma) * x0 + sigma * eps
+    x = x0 + sigma * eps
+    return x / math.sqrt(1 + sigma * sigma) if space == "vp" else x
+
+
+def _pack_like(pipe, z: torch.Tensor, like: torch.Tensor) -> torch.Tensor:
+    """(B, C, H, W) latents in the layout of `like` (packed for FLUX-style pipelines)."""
+    if like.ndim != 3 or z.ndim == 3:
+        return z
+    pack = getattr(pipe, "_pack_latents", None)
+    if pack is None:
+        raise ValueError(f"{type(pipe).__name__} packs its latents in a way GRADIENT can't redo")
+    return pack(z, z.shape[0], z.shape[1], z.shape[2], z.shape[3])
+
+
+def trajectory_from_image(req: Text2ImageRequest, image_b64: str) -> Trajectory:
+    """A trajectory for any picture: its latent noised to each step's level with the seed's
+    noise, as if the model had rendered it. Branching, measuring and locking then work on it."""
+    capture = NoiseCapture()
+    try:
+        generate_images(
+            req, task="image2image", init_image_b64=image_b64, strength=1.0, probes=[capture]
+        )
+    except _Captured:
+        pass
+    if capture.x0 is None:
+        raise ValueError(
+            "This model's image-to-image doesn't noise its input where GRADIENT can follow it, "
+            "so pictures can't be explored with it yet"
+        )
+    pipe, _entry = get_pipeline(
+        req.model_id, vae_id=req.vae_id, loras=req.loras, embeddings=req.embeddings,
+        quantization=req.quantization,
+    )  # fmt: skip
+    sigmas = capture.sigmas
+    n = len(sigmas) - 1
+    if n != req.num_inference_steps:
+        raise ValueError(f"Unexpected schedule ({n} levels for {req.num_inference_steps} steps)")
+    x0, eps = capture.x0, capture.noise
+    probe = x0
+    packed_probe = None
+    if hasattr(pipe, "_unpack_latents") and x0.ndim == 4:
+        packed_probe = _pack_like(pipe, x0, torch.empty(1, 1, 1))
+        back = _unpacked(pipe, packed_probe, req)
+        if back.shape != x0.shape or not torch.allclose(back, x0, atol=1e-5):
+            raise ValueError(f"Pictures can't be explored with {type(pipe).__name__} yet")
+        probe = packed_probe
+    layout = probe  # the callback layout: packed if the pipeline packs
+    states = [
+        _pack_like(pipe, noised(capture.space, x0, eps, sigmas[j + 1]), layout) for j in range(n)
+    ]
+    image = Image.open(io.BytesIO(base64.b64decode(_b64_data(image_b64)))).convert("RGB")
+    image = image.resize((req.width, req.height), Image.Resampling.LANCZOS)
+    return Trajectory(
+        latents=[x.float().cpu() for x in states],
+        sigmas=sigmas[1:],
+        space=capture.space or "ve",
+        total=n,
+        image=image,
+        request=req,
+        prompt=req.prompt,
+        lora_weight=req.loras[0].weight if req.loras else None,
+        pixel_lock=True,
+    )
+
+
+def _b64_data(b64: str) -> str:
+    return b64.split(",", 1)[1] if b64.startswith("data:") else b64
+
+
+def _box_blur(a: np.ndarray, r: int) -> np.ndarray:
+    """Separable box blur of radius r (edges repeated), three passes ≈ a Gaussian."""
+    if r <= 0:
+        return a
+    out = a.astype(np.float64)
+    for _ in range(3):
+        for axis in (0, 1):
+            pad = [(r, r) if k == axis else (0, 0) for k in range(2)]
+            c = np.cumsum(np.pad(out, pad, mode="edge"), axis=axis)
+            c = np.insert(c, 0, 0, axis=axis)
+            n = out.shape[axis]
+            hi = np.take(c, np.arange(2 * r + 1, 2 * r + 1 + n), axis=axis)
+            lo = np.take(c, np.arange(0, n), axis=axis)
+            out = (hi - lo) / (2 * r + 1)
+    return out.astype(np.float32)
+
+
+def pixel_mask(mask_b64: str | None, width: int, height: int, feather: int = 8) -> np.ndarray:
+    """The region as a soft (H, W) pixel mask, feathered inwards: 1 deep inside, fading to 0 at
+    its edge over about 2×feather pixels, and exactly 0 outside it."""
+    m = mask_array(mask_b64, width, height)
+    if mask_b64 is None or feather <= 0:
+        return m
+    return np.clip(2 * _box_blur(m, max(1, feather // 2)) - 1, 0, 1) * (m > 0.5)
 
 
 # --------------------------------------------------------------------------- settings
@@ -221,6 +408,8 @@ def _effective_request(spec: ExploreBase) -> tuple[Text2ImageRequest, str | None
         notes.append("modulation lanes are left out (branches restart the step count)")
     if spec.init_image_base64 and not spec.strength:
         raise ValueError("Exploring an image-to-image render needs its strength")
+    if spec.init_image_base64 and spec.source_image_base64:
+        raise ValueError("Explore either a picture or an image-to-image render, not both")
     _pipe, entry = get_pipeline(
         req.model_id,
         vae_id=req.vae_id,
@@ -251,9 +440,11 @@ def _effective_request(spec: ExploreBase) -> tuple[Text2ImageRequest, str | None
 
 def _key(req: Text2ImageRequest, spec: ExploreBase, path: list[ExploreOp]) -> str:
     init = spec.init_image_base64
+    source = spec.source_image_base64
     data = {
         "request": req.model_dump(mode="json"),
         "init": hashlib.sha1(init.encode()).hexdigest() if init else None,
+        "source": hashlib.sha1(source.encode()).hexdigest() if source else None,
         "strength": spec.strength if init else None,
         "path": [op.model_dump(mode="json") for op in path],
     }
@@ -280,6 +471,8 @@ def _trajectory(req: Text2ImageRequest, spec: ExploreBase, path: list[ExploreOp]
 
 
 def _record_base(req: Text2ImageRequest, spec: ExploreBase) -> Trajectory:
+    if spec.source_image_base64:
+        return trajectory_from_image(req, spec.source_image_base64)
     rec = TrajectoryRecorder()
     i2i = bool(spec.init_image_base64)
     result = generate_images(
@@ -466,6 +659,19 @@ def _branch(parent: Trajectory, ops: list[ExploreOp]) -> list[Trajectory]:
     if len(ops) > 1:  # one input per branch (diffusers deprecates duplicating one image)
         image = image.expand(len(ops), *image.shape[1:]).contiguous()
     mask = latent_mask(pipe, parent.latents[0], op.mask_base64, req.width, req.height)
+    lock = RegionLock(parent.latents, k, mask)
+    if op.lock_low:
+        like = parent.latents[0]
+        flat = _unpacked(pipe, like, req)
+        lock = RegionLock(
+            parent.latents,
+            k,
+            mask,
+            low=op.lock_low,
+            unpack=lambda x: _unpacked(pipe, x, req),
+            pack=lambda z: _pack_like(pipe, z, like),
+            inner=latent_mask(pipe, flat, op.mask_base64, req.width, req.height),
+        )
     overrides: dict = {"image": image}
     if op.mix_prompt:
         overrides.update(_mixed_embeddings(pipe, req, req.prompt, op.mix_prompt, op.mix_weight))
@@ -479,26 +685,35 @@ def _branch(parent: Trajectory, ops: list[ExploreOp]) -> list[Trajectory]:
         task="image2image",
         strength=branch_strength(n - k, parent.total, start_rounding(i2i)),
         num_outputs=len(ops),
-        probes=[RegionLock(parent.latents, k, mask), rec],
+        probes=[lock, rec],
         call_overrides=overrides,
     )
     if not rec.latents or len(rec.latents[0]) != n - k:
         got = len(rec.latents[0]) if rec.latents else 0
         raise RuntimeError(f"The branch ran {got} steps instead of {n - k}")
+    keep = None
+    if parent.pixel_lock and op.mask_base64:  # the parent's exact pixels outside the region
+        keep = pixel_mask(op.mask_base64, req.width, req.height)[..., None]
+        base = np.asarray(parent.image.convert("RGB"), np.float32)
     out = []
     for b, img in enumerate(result.images):
+        img = img.convert("RGB")
+        if keep is not None:
+            new = np.asarray(img.resize(parent.image.size), np.float32)
+            img = Image.fromarray((base * (1 - keep) + new * keep).round().astype(np.uint8), "RGB")
         out.append(
             Trajectory(
                 latents=parent.latents[:k] + rec.latents[b],
                 sigmas=parent.sigmas[:k] + rec.sigmas,
                 space=parent.space,
                 total=parent.total,
-                image=img.convert("RGB"),
+                image=img,
                 request=parent.request,
                 prompt=req.prompt,
                 mix_prompt=op.mix_prompt,
                 mix_weight=op.mix_weight,
                 lora_weight=op.lora_weight if op.lora_weight is not None else parent.lora_weight,
+                pixel_lock=parent.pixel_lock,
             )
         )
     return out
@@ -1109,6 +1324,8 @@ def explore_branches(request: ExploreBranchesRequest) -> ExploreBranchesResponse
                 change["prompt"] = spec.prompt.strip()
         elif spec.kind == "lora":
             change["lora_weight"] = spec.lora_weight
+        if request.lock_low:
+            change["lock_low"] = request.lock_low
         ops.append(inherit(t, k, request.mask_base64, spec.kind, seed, **change))
 
     for op in ops:  # the path shows these labels
@@ -1129,6 +1346,8 @@ def explore_branches(request: ExploreBranchesRequest) -> ExploreBranchesResponse
         }
         if request.init_image_base64:
             params["explore_image_to_image"] = {"strength": request.strength}
+        if request.source_image_base64:  # its steps came from a picture, not these settings
+            params["explore_picture"] = True
         results.append(
             ExploreBranch(
                 label=_label(op, t),

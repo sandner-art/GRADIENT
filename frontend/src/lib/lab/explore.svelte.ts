@@ -22,6 +22,8 @@ export interface ExploreSession {
 	base_request: Text2ImageRequest;
 	init_image_base64: string | null;
 	strength: number | null;
+	/** a picture explored as it is: its steps are made from it, not rendered */
+	source_image_base64?: string | null;
 	path: ExploreOp[];
 	/** where it came from, for the heading ("Lab settings", "image #12") */
 	source: string;
@@ -94,6 +96,7 @@ function body(): ExploreBaseBody {
 		base_request: s.base_request,
 		init_image_base64: s.init_image_base64,
 		strength: s.strength,
+		source_image_base64: s.source_image_base64 ?? null,
 		path: s.path
 	};
 }
@@ -172,7 +175,9 @@ export async function suggestWords(
 
 export async function renderBranches(
 	specs: ExploreBranchSpec[],
-	featureModel: string | null = null
+	featureModel: string | null = null,
+	/** keep the region's coarse structure: blocks of this many latent pixels (null = off) */
+	lockLow: number | null = null
 ) {
 	if (!specs.length) {
 		explore.error = 'Pick at least one branch (variations, a word, a mix or a LoRA weight).';
@@ -184,7 +189,8 @@ export async function renderBranches(
 			mask_base64: explore.mask,
 			step: explore.step,
 			branches: specs,
-			feature_model: featureModel
+			feature_model: featureModel,
+			lock_low: lockLow
 		})
 	);
 	if (res) explore.branches = res;
@@ -194,6 +200,17 @@ export async function renderBranches(
 export async function continueFrom(branch: ExploreBranch) {
 	if (!explore.session) return;
 	explore.session.path = [...explore.session.path, branch.op];
+	clearResults(true);
+	await loadImage();
+}
+
+/** A picture's prompt: it guides the new parts only. Starts again from the picture. */
+export async function setPicturePrompt(prompt: string) {
+	const s = explore.session;
+	const text = prompt.trim();
+	if (!s?.source_image_base64 || !text || text === s.base_request.prompt) return;
+	s.base_request.prompt = text;
+	s.path = [];
 	clearResults(true);
 	await loadImage();
 }
@@ -219,6 +236,8 @@ export function openFromParams(
 ): string | null {
 	const request = requestFromParams(params);
 	if (!request.model_id || !request.prompt) return 'This image has no saved settings to explore.';
+	if (params.explore_picture)
+		return 'This branch was explored from a picture: explore it as a picture.';
 	if (params.custom_sigmas) return "Images rendered with custom sigmas can't be explored yet.";
 	const strength = typeof params.strength === 'number' ? params.strength : null;
 	const i2i = params.explore_image_to_image as { strength?: number } | undefined;
@@ -233,6 +252,40 @@ export function openFromParams(
 		source
 	});
 	return null;
+}
+
+/** A picture's render size: its aspect, the longer side at most `longest`, multiples of 16. */
+export function pictureSize(
+	width: number,
+	height: number,
+	longest: number
+): { width: number; height: number } {
+	const scale = Math.min(1, longest / Math.max(width, height, 1));
+	const round = (v: number) => Math.max(64, Math.round((v * scale) / 16) * 16);
+	return { width: round(width), height: round(height) };
+}
+
+/**
+ * Explore a picture as it is (any image, rendered here or not): the steps are made from the
+ * picture, so branches keep every pixel outside the region. `request` gives the model and the
+ * prompt that guides the new parts; its size follows the picture.
+ */
+export function openPicture(
+	image: string,
+	width: number,
+	height: number,
+	request: Text2ImageRequest,
+	source: string
+) {
+	const longest = Math.max(request.width ?? 512, request.height ?? 512);
+	openSession({
+		base_request: { ...request, ...pictureSize(width, height, longest) },
+		init_image_base64: null,
+		strength: null,
+		source_image_base64: image,
+		path: [],
+		source
+	});
 }
 
 /** Word replaced in a prompt (whole word, case-insensitive, first occurrence). */

@@ -16,6 +16,7 @@
 	import * as ui from '#lib/lab/ui.js';
 	import {
 		exploreImage,
+		explorePicture,
 		notify,
 		sendToLab,
 		useAsInitImage,
@@ -74,6 +75,14 @@
 			if (labTool) lab.tool = labTool.tool;
 			sendToLab(params);
 		});
+	}
+
+	function exploreAsPicture() {
+		const f = found;
+		if (!f) return;
+		const saved = f.info.source === 'gradient' ? params : {}; // other apps' model names differ
+		void explorePicture(f.url, f.name, saved).finally(() => URL.revokeObjectURL(f.url));
+		found = null;
 	}
 
 	function useAsInput() {
@@ -191,6 +200,12 @@
 				{/if}
 				<button type="button" class={ui.secondaryButton} onclick={useAsInput}
 					>Use as input image</button
+				>
+				<button
+					type="button"
+					class={ui.secondaryButton}
+					title="Mark a region and branch it from any step; every pixel outside it stays"
+					onclick={exploreAsPicture}>Explore this picture</button
 				>
 				<button type="button" class="ml-auto text-sm text-gray-500 hover:underline" onclick={close}
 					>Close</button

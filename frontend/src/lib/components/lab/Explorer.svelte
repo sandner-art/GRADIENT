@@ -19,13 +19,14 @@
 		openSession,
 		renderBranches,
 		replaceWord,
+		setPicturePrompt,
 		suggestWords
 	} from '#lib/lab/explore.svelte.js';
 	import { baseProblem, baseRequest, lab } from '#lib/lab/labState.svelte.js';
 	import * as ui from '#lib/lab/ui.js';
 	import LabImage from './LabImage.svelte';
 	import { downloadBase64, labFileName } from '#lib/labFiles.js';
-	import { goTo, notify, useAsInitImage } from '#lib/stores/ui.svelte.js';
+	import { explorePicture, goTo, notify, useAsInitImage } from '#lib/stores/ui.svelte.js';
 	import type { ExploreBranch, ExploreBranchSpec, LocalModel } from '#lib/types.js';
 	import { apiErrorMessage } from '#lib/utils/format.js';
 
@@ -46,6 +47,15 @@
 	let mixPrompt = $state('');
 	let mixWeight = $state(0.5);
 	let loraWeights = $state('');
+	/** keep the region's coarse structure (latent pixels per block; 0 = off) */
+	let lockLow = $state(0);
+	const LOCKS: [number, string][] = [
+		[0, 'off: anything can change'],
+		[16, 'broad layout (~128 px)'],
+		[8, 'shapes (~64 px)'],
+		[4, 'forms (~32 px)'],
+		[2, 'almost all (~16 px)']
+	];
 	let overlayChoice = $state<'none' | 'free' | 'measured' | 'word'>('none');
 	let overlayWord = $state<string | null>(null);
 	/** the branch viewer: null = closed, 0 = the explored image, i = branch i */
@@ -88,6 +98,18 @@
 		picked = {};
 		extra = {};
 		await loadImage();
+	}
+
+	async function pickPicture(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		const url = URL.createObjectURL(file);
+		picked = {};
+		extra = {};
+		await explorePicture(url, file.name);
+		URL.revokeObjectURL(url);
 	}
 
 	/** expected change at a step, interpolated from the measured map */
@@ -213,7 +235,7 @@
 			return;
 		}
 		viewing = null;
-		await renderBranches(specs, featureModel);
+		await renderBranches(specs, featureModel, lockLow || null);
 		if (explore.branches?.branches.length) viewing = 1; // step through them with ← →
 	}
 
@@ -259,7 +281,20 @@
 				<button type="button" class={ui.primaryButton} disabled={busy} onclick={beginFromLab}
 					>{session ? 'Start again from the Lab settings' : 'Explore the Lab settings'}</button
 				>
-				<span class={ui.help}>…or right-click any image → Explore.</span>
+				<label
+					class="{ui.secondaryButton} cursor-pointer"
+					class:pointer-events-none={busy}
+					class:opacity-50={busy}
+					title="Any image: its steps are made from it, so every pixel outside the region stays"
+					>Explore a picture…<input
+						type="file"
+						accept="image/*"
+						class="sr-only"
+						disabled={busy}
+						onchange={pickPicture}
+					/></label
+				>
+				<span class={ui.help}>…or right-click any image → Explore, or drop one on the app.</span>
 			</div>
 		</div>
 	{/if}
@@ -327,8 +362,24 @@
 				>
 			</div>
 			{#if start.note}<p class={ui.help}>{start.note}</p>{/if}
+			{#if session.source_image_base64}
+				<label class="block text-xs text-gray-600 dark:text-gray-300"
+					>Prompt for the new parts (describe the picture; changing it starts again from the
+					picture)
+					<input
+						class={ui.smallInput}
+						value={session.base_request.prompt}
+						disabled={busy}
+						onchange={(e) => setPicturePrompt((e.currentTarget as HTMLInputElement).value)}
+					/>
+				</label>
+				<p class={ui.help}>
+					A picture: its steps are made from it, not rendered, so branches keep every pixel outside
+					the region.
+				</p>
+			{/if}
 
-			{#if !compact && start.frames.length}
+			{#if !compact && start.frames.length && !session.source_image_base64}
 				<div>
 					<p class="mb-1 text-xs font-medium text-gray-600 dark:text-gray-300">
 						How it formed: what the model predicted at each step (click to branch from there)
@@ -597,6 +648,14 @@
 						</div>
 					</label>
 				{/if}
+				<label
+					class="text-xs"
+					title="Branches keep the coarse structure of the region and get new detail: for fixing details, deblurring, or variations that keep the layout"
+					>Keep the region's structure
+					<select class={ui.smallInput} bind:value={lockLow}>
+						{#each LOCKS as [v, text] (v)}<option value={v}>{text}</option>{/each}
+					</select>
+				</label>
 				{#if hasLora && !compact}
 					<label class="text-xs"
 						>LoRA weights to try

@@ -102,7 +102,7 @@ export function imageMenu(id: number, opts: ImageMenuOptions = {}): MenuItem[] {
 			label: 'Explore…',
 			run: withDetail(id, (d) => {
 				leaveViewer();
-				exploreImage(d.parameters, `image #${id}`);
+				exploreImage(d.parameters, `image #${id}`, imageUrl(id));
 			})
 		},
 		{ separator: true },

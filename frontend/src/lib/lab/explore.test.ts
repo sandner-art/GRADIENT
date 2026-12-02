@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
 	explore,
 	openFromParams,
+	openPicture,
 	pathFromParams,
+	pictureSize,
 	replaceWord,
 	requestFromParams
 } from './explore.svelte.js';
@@ -55,5 +57,27 @@ describe('explorer sessions from saved images', () => {
 		expect(explore.session?.strength).toBe(0.6);
 		expect(explore.session?.init_image_base64).toContain('base64');
 		expect(openFromParams({ prompt: 'x' }, 'image #5')).toMatch(/no saved settings/);
+	});
+});
+
+describe('pictures', () => {
+	it('sizes a picture by its aspect, multiples of 16, never larger than asked', () => {
+		expect(pictureSize(1920, 1080, 1024)).toEqual({ width: 1024, height: 576 });
+		expect(pictureSize(300, 200, 1024)).toEqual({ width: 304, height: 208 });
+		expect(pictureSize(40, 4000, 512)).toEqual({ width: 64, height: 512 });
+	});
+
+	it('opens a picture session that sends the picture, not a render', () => {
+		const req = { model_id: 'm', prompt: 'a lighthouse', width: 512, height: 512 };
+		openPicture('data:image/png;base64,AAAA', 1000, 500, req, 'photo.png');
+		expect(explore.session?.source_image_base64).toContain('base64');
+		expect(explore.session?.base_request).toMatchObject({ width: 512, height: 256 });
+		expect(explore.session?.path).toEqual([]);
+		expect(explore.session?.init_image_base64).toBeNull();
+	});
+
+	it("doesn't replay a picture's branch as a render", () => {
+		const branch = { model_id: 'm', prompt: 'p', explore_picture: true, explore_path: [] };
+		expect(openFromParams(branch, 'image #6')).toMatch(/as a picture/);
 	});
 });

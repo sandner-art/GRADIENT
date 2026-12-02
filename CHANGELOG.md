@@ -7,6 +7,10 @@
 - **Maps (advanced)**: normal depth, AO strength, specular highlights (Blinn-Phong with the roughness and metallic maps, or a roughness where there is no map), metallic and exposure. The defaults reproduce the lit preview exactly.
 - **Use as input (image-to-image)** renders the relit image at full size into Image-to-Image (strength 0.35, the source image's settings), so the model makes the new light look natural; **Save PNG** keeps the lights in the file's settings.
 
+### Explorer: lock to any image
+- **Explore a picture**: any image, rendered here or not (a photo, a drawing, an image-to-image render), in the Lab (*Explore a picture…*), by dropping it on the app (*Explore this picture*), or from the gallery (*Explore…* on an image whose run can't be replayed). The Explorer makes the picture's path through the model (encoded, then noised to each step's level with one fixed noise), so branches work as for a render and every pixel outside the region stays exactly the picture's. The prompt for the new parts is editable beside the picture.
+- **Keep the region's structure**: branches keep the region's coarse shapes (blocks of about 128 to 16 pixels) and get new detail only. For fixing details, deblurring, and variations that keep the composition.
+
 ## 0.11.0 (2026-12-02)
 
 FLUX.3, analysis maps, experiments with scripts and profiles, linked noise, settings from any image.
