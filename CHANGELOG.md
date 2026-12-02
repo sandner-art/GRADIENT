@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 (2026-12-02)
+
+The Explorer fixes and extends pictures: any picture, zoom in and paste back, Find and Auto fix, pan, zoom out and turn, refocus, inpainting and edit models. Relighting and PBR maps × diffusion, Marigold, regional prompts, tile seam repair, sessions kept, Describe.
 
 ### Relighting
 - The PBR Maps view's lit preview **relights**: up to four lights, each a sun (a direction) or a lamp (a point, falling off with distance), with colour, intensity and height, dragged on the preview; ambient colour and level; presets (warm key with cool rim, three-point, top light, red and blue gels). It works on ordinary pictures as well as textures (*Picture* lights the image itself). **Keep tileable** (seamless sets, on by default): lamps repeat across the seamless edges (a periodic, smooth distance), so a relit texture still tiles.
