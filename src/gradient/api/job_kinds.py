@@ -52,6 +52,8 @@ def label_for(kind: str, payload: dict[str, Any]) -> str:
     if kind == "xyz_grid":
         base = payload.get("base_parameters") or {}
         return f"XYZ grid · {short(base.get('prompt'), 36)}"
+    if kind == "lab_redraw":  # another model, no base request
+        return f"Lab redraw · {payload.get('model_id')} · {short(payload.get('prompt'), 28)}"
     if kind.startswith("lab_"):
         base = payload.get("base_request") or {}
         return f"Lab {kind[4:].replace('_', ' ')} · {short(base.get('prompt'), 36)}"

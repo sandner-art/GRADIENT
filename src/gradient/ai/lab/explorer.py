@@ -518,6 +518,10 @@ def _trajectory(req: Text2ImageRequest, spec: ExploreBase, path: list[ExploreOp]
     if hit is not None:
         _cache.move_to_end(key)
         return hit
+    if path and path[-1].kind == "redraw":
+        raise ValueError(
+            "A branch another model redrew has no path to continue: open it as the picture"
+        )
     if path:
         t = _branch(_trajectory(req, spec, path[:-1]), [path[-1]])[0]
     else:

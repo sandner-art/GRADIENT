@@ -227,7 +227,11 @@ class ExploreOp(BaseModel):
     mask_base64: str | None = Field(
         default=None, description="PNG, white (or opaque) = the region; null = the whole image"
     )
-    kind: Literal["seed", "prompt", "mix", "lora"] = "seed"
+    kind: Literal["seed", "prompt", "mix", "lora", "redraw"] = Field(
+        default="seed",
+        description="redraw: made by another model (POST /lab/fix/redraw); it opens as a "
+        "picture instead of extending the path",
+    )
     seed: int = Field(..., ge=0, description="Seed of the fresh noise in the region")
     prompt: str | None = Field(default=None, description="Prompt while branching (null: base)")
     mix_prompt: str | None = Field(
@@ -803,6 +807,12 @@ class RefocusRequest(BaseModel):
     )
     use_depth: bool = Field(default=True, description="Use a depth model when one is installed")
     depth_model: str | None = None
+    depth_base64: str | None = Field(
+        default=None,
+        description="Use this depth instead of a model: grey, white = near (a PBR height map "
+        "of a texture seen from above)",
+    )
+    depth_label: str | None = Field(default=None, description="What the given depth is")
 
 
 class RefocusResponse(BaseModel):
@@ -878,6 +888,14 @@ class FixAutoRequest(BaseModel):
     lock_low: int | None = Field(default=4, ge=2, le=16)
     context: float = Field(default=0.5, ge=0, le=2)
     max_regions: int = Field(default=6, ge=1, le=16)
+    redraw_model: str | None = Field(
+        default=None,
+        description="Candidates from another model (an inpainting or edit model, "
+        "POST /lab/fix/redraw) instead of the Explorer's branches",
+    )
+    redraw_strength: float = Field(
+        default=0.6, gt=0, le=1, description="With redraw_model: how much of the region is new"
+    )
 
 
 class FixCandidate(BaseModel):
@@ -907,3 +925,86 @@ class FixAutoResponse(BaseModel):
     seed: int
     parameters: dict
     performance_ms: float
+
+
+# ----------------------------------------------------------------- redraw with another model
+class RedrawModel(BaseModel):
+    model_id: str
+    pipeline: str | None
+    engine: Literal["inpaint", "edit"] | None = Field(
+        description="What auto uses: inpaint (the region, from a mask) or edit (an "
+        "instruction; the whole image redrawn, only the region kept); None = can't redraw"
+    )
+    inpaint: bool
+    edit: bool
+    dedicated: bool = Field(description="An inpainting model (FLUX.1 Fill, SD/SDXL inpainting)")
+    note: str
+
+
+class RedrawRequest(BaseModel):
+    """Redraw the marked region with another model; candidates come back as branches."""
+
+    image_base64: str
+    mask_base64: str = Field(..., description="PNG, white = the region to redraw")
+    model_id: str = Field(..., description="Any installed model (GET /lab/redraw-models)")
+    prompt: str = Field(
+        default="",
+        max_length=4000,
+        description="Inpaint: what the region shows. Edit: the instruction (empty: redraw "
+        "the area with natural detail, keep the rest)",
+    )
+    negative_prompt: str | None = Field(default=None, max_length=4000)
+    mode: Literal["auto", "inpaint", "edit"] = "auto"
+    candidates: int = Field(default=4, ge=1, le=8)
+    seed: int | None = Field(default=None, ge=0)
+    steps: int | None = Field(default=None, ge=1, le=150, description="None: the model's")
+    guidance: float | None = Field(default=None, ge=0, le=30, description="None: the model's")
+    strength: float = Field(
+        default=1.0, gt=0, le=1, description="Inpaint: 1 = all new; lower keeps the region's look"
+    )
+    size: int | None = Field(
+        default=None,
+        ge=64,
+        le=2048,
+        description="Longer side to redraw at; None = the model's (catalog, then family)",
+    )
+    feather: int = Field(default=8, ge=0, le=64, description="Soft edge inside the region (px)")
+    quantization: str | None = None
+
+
+class FixOrbitRequest(BaseModel):
+    """A slight view rotation by depth: near pixels move against far ones around the focal
+    plane; what was hidden is marked to draw."""
+
+    image_base64: str
+    yaw: float = Field(default=0, ge=-20, le=20, description="Degrees; + turns the view right")
+    pitch: float = Field(default=0, ge=-20, le=20, description="Degrees; + tilts the view up")
+    depth_base64: str | None = Field(
+        default=None, description="Grey, white = near (a PBR height map); else a depth model"
+    )
+    depth_label: str | None = None
+    depth_model: str | None = Field(default=None, description="An installed depth model")
+    focus: float | None = Field(
+        default=None, ge=0, le=1, description="Nearness that stays in place (default: median)"
+    )
+    parallax: float = Field(
+        default=1.0,
+        gt=0,
+        le=4,
+        description="Depth relief: 1 = the depth's range is half the picture",
+    )
+    ring: int = Field(default=6, ge=0, le=64, description="Kept pixels redrawn along each hole")
+
+
+class FixOrbitResponse(BaseModel):
+    image_base64: str = Field(..., description="The new view, holes pre-filled")
+    mask_base64: str = Field(..., description="What to draw: the holes and a ring around them")
+    width: int
+    height: int
+    depth_base64: str = Field(..., description="The nearness used (white = near)")
+    view_depth_base64: str = Field(
+        ..., description="The nearness of the new view (moved with it): for the next turn"
+    )
+    depth_model: str | None = None
+    holes: float = Field(..., description="Share of the picture that was hidden before")
+    max_shift: float = Field(..., description="Largest pixel shift")

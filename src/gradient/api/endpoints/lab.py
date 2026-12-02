@@ -18,7 +18,7 @@ from gradient.ai.lab.concept_attention import concept_attention_maps, concept_su
 from gradient.ai.lab.detect import detect
 from gradient.ai.lab.embed import decode_image, embed
 from gradient.ai.lab.explorer import explore_branches, explore_map, explore_start, explore_tokens
-from gradient.ai.lab.fixer import auto_fix, canvas, paste, upscale, zoom
+from gradient.ai.lab.fixer import auto_fix, canvas, orbit, paste, upscale, zoom
 from gradient.ai.lab.maps import guidance_map, sensitivity_sweep, variance_map
 from gradient.ai.lab.models import (
     AblationRequest,
@@ -43,6 +43,8 @@ from gradient.ai.lab.models import (
     FixAutoResponse,
     FixCanvasRequest,
     FixCanvasResponse,
+    FixOrbitRequest,
+    FixOrbitResponse,
     FixPasteRequest,
     FixPasteResponse,
     FixUpscaleRequest,
@@ -53,6 +55,8 @@ from gradient.ai.lab.models import (
     GuidanceMapResponse,
     QuantReportRequest,
     QuantReportResponse,
+    RedrawModel,
+    RedrawRequest,
     RefocusRequest,
     RefocusResponse,
     SensitivityRequest,
@@ -66,6 +70,7 @@ from gradient.ai.lab.models import (
 )
 from gradient.ai.lab.probes import attention_layers
 from gradient.ai.lab.quant_report import quantization_report
+from gradient.ai.lab.redraw import redraw
 from gradient.ai.lab.refocus import refocus
 from gradient.ai.lab.style_check import style_check
 from gradient.ai.lab.taylor import taylor_preview
@@ -95,6 +100,7 @@ FIX_PASTE = register_lab_kind("fix_paste", paste, FixPasteRequest)
 FIX_UPSCALE = register_lab_kind("fix_upscale", upscale, FixUpscaleRequest)
 REFOCUS = register_lab_kind("refocus", refocus, RefocusRequest)
 FIX_AUTO = register_lab_kind("fix_auto", auto_fix, FixAutoRequest)
+REDRAW = register_lab_kind("redraw", redraw, RedrawRequest)
 SENSITIVITY = register_lab_kind("sensitivity", sensitivity_sweep, SensitivityRequest)
 VARIANCE = register_lab_kind("variance_map", variance_map, VarianceRequest)
 GUIDANCE_MAP = register_lab_kind("guidance_map", guidance_map, GuidanceMapRequest)
@@ -287,6 +293,49 @@ async def handle_fix_auto(request: FixAutoRequest = Body(...)):
         return await _run_lab(FIX_AUTO, request, priority=0)  # long, like a render
     except Exception as e:
         raise to_http_error(e, "auto fix") from e
+
+
+@router.post(
+    "/lab/fix/orbit",
+    response_model=FixOrbitResponse,
+    summary="Turn the view slightly by depth; the hidden parts are marked to draw",
+)
+async def handle_fix_orbit(request: FixOrbitRequest = Body(...)):
+    try:
+        return await run_gpu_task(orbit, request)  # a depth model may run
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.post(
+    "/lab/fix/redraw",
+    response_model=ExploreBranchesResponse,
+    summary="Redraw the region with another model (inpainting, an edit model); as branches",
+)
+async def handle_fix_redraw(request: RedrawRequest = Body(...)):
+    try:
+        return await _run_lab(REDRAW, request, priority=0)
+    except Exception as e:
+        raise to_http_error(e, "redraw") from e
+
+
+@router.get(
+    "/lab/redraw-models",
+    response_model=list[RedrawModel],
+    summary="Installed diffusion models and how each can redraw a region",
+)
+async def handle_redraw_models():
+    from gradient.ai.lab.redraw import describe_model
+    from gradient.model_manager.inventory import list_model_names
+
+    def models():
+        names = sorted(
+            set(list_model_names("diffusers"))
+            | {n for n in list_model_names("checkpoints") if not n.lower().endswith(".gguf")}
+        )
+        return [describe_model(n) for n in names]
+
+    return await asyncio.to_thread(models)
 
 
 @router.get(

@@ -60,6 +60,22 @@ def tiny_flux(workspace: Path) -> str:
 
 
 @pytest.fixture(scope="session")
+def tiny_kontext(workspace: Path, tiny_flux: str) -> str:
+    """The tiny FLUX.1 weights as a FLUX.1 Kontext model (same components, an edit pipeline)."""
+    import json
+    import shutil
+
+    source = workspace / "models" / "diffusers" / tiny_flux
+    target = workspace / "models" / "diffusers" / "tiny-kontext"
+    if not target.exists():
+        shutil.copytree(source, target)
+        index = json.loads((target / "model_index.json").read_text())
+        index["_class_name"] = "FluxKontextPipeline"
+        (target / "model_index.json").write_text(json.dumps(index))
+    return "tiny-kontext"
+
+
+@pytest.fixture(scope="session")
 def tiny_sd3(workspace: Path) -> str:
     """Tiny random SD3.5-style pipeline (3 joint blocks, QK-norm, one dual-attention block)."""
     from helpers import build_tiny_sd3

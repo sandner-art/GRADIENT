@@ -698,6 +698,178 @@ models:
   # 2. VAEs
   # ---------------------------------------------------------------------------
 
+  # ---- inpainting and edit models (Explorer: Redraw with, Auto fix, pan and zoom out)
+  - id: sd15-inpainting
+    name: "Stable Diffusion 1.5 Inpainting"
+    type: diffusers
+    family: sd15
+    source: huggingface
+    repo_id: stable-diffusion-v1-5/stable-diffusion-inpainting
+    revision: main
+    files: null
+    allow_patterns:
+      - "model_index.json"
+      - "scheduler/*"
+      - "tokenizer/*"
+      - "feature_extractor/*"
+      - "*/config.json"
+      - "*.fp16.safetensors"
+    ignore_patterns: null
+    variant: fp16
+    torch_dtype: float16
+    gated: false
+    license: creativeml-openrail-m
+    size_gb: 2.74
+    min_vram_gb: 4
+    pipeline: StableDiffusionInpaintPipeline
+    base_model_family: null
+    defaults: {width: 512, height: 512, steps: 30, guidance_scale: 7.5}
+    tags: [inpainting, low-vram, classic]
+    description: "SD 1.5 trained to fill a masked area (9-channel UNet): small, fast outpainting and fixes for 512px pictures."
+    homepage: https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-inpainting
+    verified: false
+    notes: >-
+      The maintained mirror of runwayml/stable-diffusion-inpainting. In the Explorer it is a Redraw with model: pans,
+      zoom outs and Auto fix use it on the marked region. Size is approximate.
+
+  - id: sdxl-inpainting
+    name: "SDXL 1.0 Inpainting 0.1"
+    type: diffusers
+    family: sdxl
+    source: huggingface
+    repo_id: diffusers/stable-diffusion-xl-1.0-inpainting-0.1
+    revision: main
+    files: null
+    allow_patterns:
+      - "model_index.json"
+      - "scheduler/*"
+      - "tokenizer/*"
+      - "tokenizer_2/*"
+      - "*/config.json"
+      - "*.fp16.safetensors"
+    ignore_patterns: null
+    variant: fp16
+    torch_dtype: float16
+    gated: false
+    license: openrail++
+    size_gb: 6.94
+    min_vram_gb: 8
+    pipeline: StableDiffusionXLInpaintPipeline
+    base_model_family: null
+    defaults: {width: 1024, height: 1024, steps: 25, guidance_scale: 8.0}
+    tags: [inpainting]
+    description: "SDXL trained to fill a masked area at 1024px: outpainting and fixes for SDXL pictures."
+    homepage: https://huggingface.co/diffusers/stable-diffusion-xl-1.0-inpainting-0.1
+    verified: false
+    notes: >-
+      The model card advises strength below 1.0 (0.99) and 15-30 steps. Redraw with uses strength 1.0 for new parts;
+      set it to 0.99 if a pan's new part looks washed out. Size is approximate.
+
+  - id: flux1-fill-dev
+    name: "FLUX.1 Fill [dev]"
+    type: diffusers
+    family: flux1
+    source: huggingface
+    repo_id: black-forest-labs/FLUX.1-Fill-dev
+    revision: main
+    files: null
+    allow_patterns:
+      - "model_index.json"
+      - "scheduler/*"
+      - "tokenizer/*"
+      - "tokenizer_2/*"
+      - "text_encoder/*"
+      - "text_encoder_2/*"
+      - "transformer/*"
+      - "vae/*"
+    ignore_patterns: null
+    variant: null
+    torch_dtype: bfloat16
+    gated: true
+    license: flux-1-dev-non-commercial-license
+    size_gb: 33.8
+    min_vram_gb: 36
+    pipeline: FluxFillPipeline
+    base_model_family: null
+    defaults: {width: 1024, height: 1024, steps: 50, guidance_scale: 30.0}
+    tags: [inpainting, outpainting, gated, non-commercial, high-quality]
+    description: "The 12B FLUX.1 trained to fill masked areas: the best open outpainting and region fixes in this catalog."
+    homepage: https://huggingface.co/black-forest-labs/FLUX.1-Fill-dev
+    verified: false
+    notes: >-
+      Gated, non-commercial license. guidance_scale 30 is the model card's value (embedded guidance). The patterns skip
+      the 23.8 GB root flux1-fill-dev.safetensors and ae.safetensors. Memory as FLUX.1 [dev]; GGUF or 4-bit for 16 GB
+      cards. Size is approximate.
+
+  - id: flux1-kontext-dev
+    name: "FLUX.1 Kontext [dev]"
+    type: diffusers
+    family: flux1
+    source: huggingface
+    repo_id: black-forest-labs/FLUX.1-Kontext-dev
+    revision: main
+    files: null
+    allow_patterns:
+      - "model_index.json"
+      - "scheduler/*"
+      - "tokenizer/*"
+      - "tokenizer_2/*"
+      - "text_encoder/*"
+      - "text_encoder_2/*"
+      - "transformer/*"
+      - "vae/*"
+    ignore_patterns: null
+    variant: null
+    torch_dtype: bfloat16
+    gated: true
+    license: flux-1-dev-non-commercial-license
+    size_gb: 33.8
+    min_vram_gb: 36
+    pipeline: FluxKontextPipeline
+    base_model_family: null
+    defaults: {width: 1024, height: 1024, steps: 28, guidance_scale: 2.5}
+    tags: [edit, image-to-image, gated, non-commercial]
+    description: "12B instruction editing model: tell it what to change. In the Explorer it redraws only the marked region (Kontext inpainting) or the whole picture (edit)."
+    homepage: https://huggingface.co/black-forest-labs/FLUX.1-Kontext-dev
+    verified: false
+    notes: >-
+      Gated, non-commercial license. The prompt is an instruction ("make the eyes sharper", "extend the meadow to the
+      left"). Size is approximate.
+
+  - id: qwen-image-edit-2511
+    name: "Qwen-Image-Edit-2511"
+    type: diffusers
+    family: qwen-image
+    source: huggingface
+    repo_id: Qwen/Qwen-Image-Edit-2511
+    revision: main
+    files: null
+    allow_patterns:
+      - "model_index.json"
+      - "scheduler/*"
+      - "tokenizer/*"
+      - "processor/*"
+      - "text_encoder/*"
+      - "transformer/*"
+      - "vae/*"
+    ignore_patterns: null
+    variant: null
+    torch_dtype: bfloat16
+    gated: false
+    license: apache-2.0
+    size_gb: 57.7
+    min_vram_gb: 64
+    pipeline: QwenImageEditPlusPipeline
+    base_model_family: null
+    defaults: {width: 1024, height: 1024, steps: 40, guidance_scale: 4.0}
+    tags: [edit, image-to-image, apache, huge, "2025"]
+    description: "Dec-2025 20B instruction editing model with strong consistency, Apache-2.0: redraws the picture as told; the Explorer keeps only the marked region."
+    homepage: https://huggingface.co/Qwen/Qwen-Image-Edit-2511
+    verified: false
+    notes: >-
+      Guidance is true CFG (true_cfg_scale, with a negative prompt; " " when empty). Needs quantization or offloading
+      below 64 GB, as Qwen-Image. FLUX.2 [klein] (already in the catalog) also edits and inpaints, much smaller.
+
   - id: vae-sdxl-fp16-fix
     name: "SDXL VAE (fp16 fix)"
     type: vae

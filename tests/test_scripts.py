@@ -190,3 +190,43 @@ def test_the_user_guide_example_script_runs(client, tiny_sd, tmp_path):
     files = client.get(f"/api/v1/experiments/{exp['uuid']}").json()["files"]
     assert [f["name"] for f in files] == ["strip.png"]
     client.delete(f"/api/v1/experiments/{exp['uuid']}")
+
+
+def test_pbr_diffusion_script(client, tiny_sd):
+    from gradient.experiments.runner import run_script
+    from gradient.experiments.scripts import find
+
+    g = _client(client)
+    exp = g.start_experiment("PBR × diffusion test")
+    summary = run_script(
+        find("builtin.pbr_diffusion")["path"],
+        g,
+        {
+            "model": tiny_sd,
+            "size": 96,
+            "steps": 4,
+            "presets": "Red and blue gels\nTop light",
+            "method": "classical",
+            "strengths": "0.5",
+            "starts": "0.5",
+            "turns": "4",
+        },
+        out=lambda line: None,
+    )
+    assert [m["kind"] for m in summary["methods"]] == ["img2img", "explorer"]
+    assert summary["turns"]["holes"] is not None and summary["refocus"]["structure"] is not None
+    detail = client.get(f"/api/v1/experiments/{exp['uuid']}").json()
+    names = {f["name"] for f in detail["files"]}
+    assert {"report.md", "results.csv", "summary.json", "sheet-1.png", "sheet-2.png"} <= names
+    rows = list(
+        csv.DictReader(
+            io.StringIO(client.get(f"/api/v1/experiments/{exp['uuid']}/files/results.csv").text)
+        )
+    )
+    kinds = [r["kind"] for r in rows if r["preset"] == "Top light"]
+    assert kinds == ["relit", "img2img", "explorer", "refocus", "turn"]
+    relit = next(r for r in rows if r["kind"] == "relit")
+    assert float(relit["light_kept"]) == 1.0 and float(relit["structure"]) > 0.5
+    report = client.get(f"/api/v1/experiments/{exp['uuid']}/files/report.md").text
+    assert "Making the light natural" in report and "Turning the view" in report
+    client.delete(f"/api/v1/experiments/{exp['uuid']}")

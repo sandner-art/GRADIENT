@@ -599,7 +599,8 @@ export interface QuantReportResponse {
 }
 
 // ---- Explorer (/lab/explore/*)
-export type ExploreKind = 'seed' | 'prompt' | 'mix' | 'lora';
+/** redraw: made by another model (POST /lab/fix/redraw); it opens as a picture */
+export type ExploreKind = 'seed' | 'prompt' | 'mix' | 'lora' | 'redraw';
 
 export interface ExploreOp {
 	step: number;
@@ -720,6 +721,17 @@ export interface ExploreBranch {
 	seam?: number | null;
 }
 
+/** How an installed model can redraw a region (GET /lab/redraw-models). */
+export interface RedrawModel {
+	model_id: string;
+	pipeline: string | null;
+	engine: 'inpaint' | 'edit' | null;
+	inpaint: boolean;
+	edit: boolean;
+	dedicated: boolean;
+	note: string;
+}
+
 /** Region suggestions: what an open-vocabulary detector found. */
 export interface DetectedRegion {
 	label: string;
@@ -772,6 +784,19 @@ export interface RefocusResponse {
 	note: string | null;
 	parameters: Record<string, unknown>;
 	performance_ms: number;
+}
+
+/** Turn the view by depth: the new view (hidden parts pre-filled) and what to draw. */
+export interface FixOrbitResponse {
+	image_base64: string;
+	mask_base64: string;
+	width: number;
+	height: number;
+	depth_base64: string;
+	view_depth_base64: string;
+	depth_model: string | null;
+	holes: number;
+	max_shift: number;
 }
 
 /** Pan or zoom out: the new view, the kept part in place, the region to generate. */

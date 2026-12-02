@@ -25,7 +25,7 @@
 		type PbrModels,
 		type Seamless
 	} from '#lib/pbr.js';
-	import { notify, useAsInitImage } from '#lib/stores/ui.svelte.js';
+	import { explorePicture, notify, useAsInitImage } from '#lib/stores/ui.svelte.js';
 	import { apiErrorMessage } from '#lib/utils/format.js';
 
 	let { id }: { id: number | null } = $props();
@@ -394,7 +394,7 @@
 		});
 	}
 
-	async function exportRelit(to: 'i2i' | 'file') {
+	async function exportRelit(to: 'i2i' | 'file' | 'explore') {
 		exporting = true;
 		try {
 			const blob = await renderFull();
@@ -409,6 +409,20 @@
 				params = (await getOutput(id!)).parameters ?? {};
 			} catch {
 				/* no settings: the form keeps its own */
+			}
+			if (to === 'explore') {
+				// the height map goes along: Refocus and Turn use it as depth (white = near)
+				const height = set ? mapOf(set, 'height') : undefined;
+				await explorePicture(
+					url,
+					`relit · ${set?.name ?? 'maps'}`,
+					params,
+					set && height
+						? { url: mapFileUrl(set.set_id, height.file), label: 'the height map' }
+						: null
+				);
+				URL.revokeObjectURL(url);
+				return;
 			}
 			await useAsInitImage(url, params, {
 				strength: 0.35,
@@ -760,6 +774,13 @@
 						disabled={exporting}
 						title="The relit image at full size into image-to-image (strength 0.35), to make the new light look natural"
 						onclick={() => exportRelit('i2i')}>Use as input (image-to-image)</button
+					>
+					<button
+						type="button"
+						class="rounded-md border border-gray-300 px-2 py-0.5 text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800"
+						disabled={exporting}
+						title="The relit image in the Lab's Explorer, its height map as depth: branch it with the structure kept so the new light looks natural, refocus or turn the view by the height"
+						onclick={() => exportRelit('explore')}>Explore it</button
 					>
 					<button
 						type="button"

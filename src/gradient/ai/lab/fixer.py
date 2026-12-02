@@ -51,12 +51,15 @@ from .models import (
     FixCandidate,
     FixCanvasRequest,
     FixCanvasResponse,
+    FixOrbitRequest,
+    FixOrbitResponse,
     FixPasteRequest,
     FixPasteResponse,
     FixUpscaleRequest,
     FixUpscaleResponse,
     FixZoomRequest,
     FixZoomResponse,
+    RedrawRequest,
 )
 
 MIN_CROP = 32  # px: smaller regions get this much room anyway
@@ -379,27 +382,57 @@ def auto_fix(request: FixAutoRequest) -> FixAutoResponse:
         extra = region.prompt or FIX_PROMPTS.get(region.label or "", "")
         prompt = f"{extra}, {req.prompt}" if extra else req.prompt
         treq = req.model_copy(update={"width": z.width, "height": z.height, "prompt": prompt})
-        t = trajectory_from_image(treq, z.image_base64)
-        k = min(t.steps - 1, max(0, round(t.steps * request.step_fraction)))
-        seeds = [(req.seed + 1000 * (i + 1) + j) % 2**32 for j in range(request.candidates)]
-        ops = [
-            ExploreOp(
-                step=k, mask_base64=z.mask_base64, kind="seed", seed=s, lock_low=request.lock_low
+        seeds = [(req.seed + 1000 * (i + 1) + j) % 2**31 for j in range(request.candidates)]
+        if request.redraw_model:  # another model (inpainting, an edit model) redraws it
+            from .redraw import redraw
+
+            drawn = redraw(
+                RedrawRequest(
+                    image_base64=z.image_base64,
+                    mask_base64=z.mask_base64,
+                    model_id=request.redraw_model,
+                    prompt=prompt,
+                    negative_prompt=req.negative_prompt,
+                    candidates=request.candidates,
+                    seed=seeds[0],
+                    strength=request.redraw_strength,
+                    **(  # the Explorer's own model: its steps, guidance and size
+                        {
+                            "steps": req.num_inference_steps,
+                            "guidance": req.guidance_scale,
+                            "size": max(z.width, z.height),
+                        }
+                        if request.redraw_model == req.model_id
+                        else {}
+                    ),
+                )
             )
-            for s in seeds
-        ]
-        branches = _branch(t, ops)
+            images = [_image(b.image_base64) for b in drawn.branches]
+        else:
+            t = trajectory_from_image(treq, z.image_base64)
+            k = min(t.steps - 1, max(0, round(t.steps * request.step_fraction)))
+            ops = [
+                ExploreOp(
+                    step=k,
+                    mask_base64=z.mask_base64,
+                    kind="seed",
+                    seed=s,
+                    lock_low=request.lock_low,
+                )
+                for s in seeds
+            ]
+            images = [b.image for b in _branch(t, ops)]
         crop = _image(z.image_base64)
         region_mask = mask_array(z.mask_base64, crop.width, crop.height)
-        scored = [score_candidate(b.image, crop, region_mask) for b in branches]
+        scored = [score_candidate(img, crop, region_mask) for img in images]
         best = max(range(len(scored)), key=lambda j: scored[j].score)
         scored[best].image_base64 = to_b64(
-            branches[best].image.resize((128, 128 * crop.height // crop.width))
+            images[best].resize((128, 128 * crop.height // crop.width))
         )
         pasted = paste(
             FixPasteRequest(
                 image_base64=image_b64,
-                patch_base64=to_b64(branches[best].image),
+                patch_base64=to_b64(images[best]),
                 box=z.box,
                 mask_base64=region.mask_base64,
                 label=region.label,
@@ -423,6 +456,7 @@ def auto_fix(request: FixAutoRequest) -> FixAutoResponse:
             "step_fraction": request.step_fraction,
             "lock_low": request.lock_low,
             "detector": detector,
+            "redraw_model": request.redraw_model,
         },
     }
     return FixAutoResponse(
@@ -434,4 +468,71 @@ def auto_fix(request: FixAutoRequest) -> FixAutoResponse:
         seed=req.seed,
         parameters=params,
         performance_ms=(time.time() - started) * 1000,
+    )
+
+
+def orbit(request: FixOrbitRequest) -> FixOrbitResponse:
+    """Turn the view slightly around the focal plane: each pixel moves by its nearness
+    (nearer than the focus against the turn, farther with it), the nearest wins where they
+    meet; pixels that were hidden (and the borders the view turns to) are pre-filled and
+    marked to draw, with a ring of kept pixels along them."""
+    from .depth import given_nearness, nearness
+
+    img = _image(request.image_base64)
+    w, h = img.size
+    model_name = request.depth_label
+    if request.depth_base64:
+        near = given_nearness(request.depth_base64, w, h)
+    else:
+        near, model_name = nearness(img, request.depth_model)
+        if near is None:
+            raise ValueError(
+                "Turning the view needs depth: install a depth model (Models → Vision → "
+                "Depth Anything) or use a PBR set's height map"
+            )
+    focus = request.focus if request.focus is not None else float(np.median(near))
+    scale = 0.5 * max(w, h) * request.parallax
+    rel = near - focus
+    dx = -rel * math.sin(math.radians(request.yaw)) * scale
+    dy = rel * math.sin(math.radians(request.pitch)) * scale
+    ys, xs = np.mgrid[0:h, 0:w]
+    tx = np.rint(xs + dx).astype(np.int64)
+    ty = np.rint(ys + dy).astype(np.int64)
+    inside = (tx >= 0) & (tx < w) & (ty >= 0) & (ty < h)
+    src = np.asarray(img, np.float32).reshape(-1, 3)
+    order = np.argsort(-near.ravel(), kind="stable")  # nearest first: it wins
+    order = order[inside.ravel()[order]]
+    target = (ty.ravel() * w + tx.ravel())[order]
+    _, first = np.unique(target, return_index=True)
+    chosen = order[first]
+    out = np.zeros((h * w, 4), np.float32)  # colour and nearness move together
+    written = np.zeros(h * w, bool)
+    out[target[first]] = np.concatenate([src, near.reshape(-1, 1) * 255], 1)[chosen]
+    written[target[first]] = True
+    out, written = out.reshape(h, w, 4), written.reshape(h, w)
+    # 1-px cracks from rounding inside stretched surfaces are not hidden parts: close them
+    cover = _box_blur(written.astype(np.float32), 1)
+    crack = ~written & (cover >= 5 / 9)
+    if crack.any():
+        sums = np.stack([_box_blur(out[..., c] * written, 1) for c in range(4)], -1)
+        out[crack] = (sums / np.maximum(cover, 1e-6)[..., None])[crack]
+        written |= crack
+    holes = ~written
+    filled = fill_smooth(out[..., :3], written) if holes.any() else out[..., :3]
+    moved = out[..., 3:].repeat(3, -1)
+    moved = fill_smooth(moved, written)[..., 0] if holes.any() else moved[..., 0]
+    region = _within(holes, request.ring) if holes.any() else holes
+    view = Image.fromarray(filled.clip(0, 255).round().astype(np.uint8), "RGB")
+    depth_img = Image.fromarray((near * 255).round().astype(np.uint8), "L")
+    view_depth = Image.fromarray(moved.clip(0, 255).round().astype(np.uint8), "L")
+    return FixOrbitResponse(
+        image_base64=to_b64(view),
+        mask_base64=_mask_png(region.astype(np.float32)),
+        width=w,
+        height=h,
+        depth_base64=to_b64(depth_img),
+        view_depth_base64=to_b64(view_depth),
+        depth_model=model_name,
+        holes=round(float(holes.mean()), 4),
+        max_shift=round(float(max(np.abs(dx).max(), np.abs(dy).max())), 2),
     )

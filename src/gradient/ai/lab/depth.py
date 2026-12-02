@@ -221,6 +221,27 @@ def da2_nearness(processor, model, img: Image.Image) -> np.ndarray:
     return _normalise(pred[0, 0].cpu().numpy())
 
 
+def given_nearness(b64: str, width: int, height: int) -> np.ndarray:
+    """A depth image (white = near; 8 or 16 bit grey, or RGB) as nearness in [0, 1] at the
+    picture's size, its range stretched."""
+    import base64
+    import io
+
+    data = b64.split(",", 1)[1] if b64.startswith("data:") else b64
+    try:
+        img = Image.open(io.BytesIO(base64.b64decode(data)))
+        img.load()
+    except Exception as e:
+        raise ValueError(f"Could not read the depth image: {e}") from e
+    if img.mode in ("I;16", "I;16B", "I"):
+        a = np.asarray(img, np.float32)
+    else:
+        a = np.asarray(img.convert("L"), np.float32)
+    a = np.asarray(Image.fromarray(a).resize((width, height), Image.BILINEAR), np.float32)
+    lo, hi = float(a.min()), float(a.max())
+    return (a - lo) / (hi - lo) if hi > lo else np.full_like(a, 0.5)
+
+
 def nearness(img: Image.Image, name: str | None = None) -> tuple[np.ndarray | None, str | None]:
     """(H, W) relative nearness in [0, 1] (1 = nearest) and the model's name, or (None, None)
     when no depth model is installed."""

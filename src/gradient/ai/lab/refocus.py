@@ -24,7 +24,7 @@ import torch
 import torch.nn.functional as F
 from PIL import Image
 
-from .depth import nearness
+from .depth import given_nearness, nearness
 from .explorer import _box_blur, _within, detail_ratio, laplacian_energy, mask_array
 from .fixer import _image, _mask_png
 from .imaging import to_b64
@@ -93,7 +93,9 @@ def refocus(request: RefocusRequest) -> RefocusResponse:
     region = mask_array(request.mask_base64, w, h) if request.mask_base64 else None
     near, model_name = (None, None)
     note = None
-    if request.use_depth:
+    if request.depth_base64:
+        near, model_name = given_nearness(request.depth_base64, w, h), request.depth_label
+    elif request.use_depth:
         near, model_name = nearness(img, request.depth_model)
         if near is None:
             note = (

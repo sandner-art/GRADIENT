@@ -22,6 +22,8 @@
 		exploreUpscaled,
 		findRegions,
 		fixScore,
+		redrawRegion,
+		turnView,
 		loadImage,
 		measure,
 		openSession,
@@ -42,7 +44,7 @@
 	import DescribeButton from '../shared/DescribeButton.svelte';
 	import { downloadBase64, labFileName } from '#lib/labFiles.js';
 	import { explorePicture, goTo, notify, useAsInitImage } from '#lib/stores/ui.svelte.js';
-	import type { ExploreBranch, ExploreBranchSpec, LocalModel } from '#lib/types.js';
+	import type { ExploreBranch, ExploreBranchSpec, LocalModel, RedrawModel } from '#lib/types.js';
 	import { apiErrorMessage } from '#lib/utils/format.js';
 
 	let { compact = false }: { compact?: boolean } = $props();
@@ -80,10 +82,37 @@
 	let depthOfField = $state(0.08);
 	let useDepth = $state(true);
 	let depthModels = $state<string[]>([]);
+	/** Refocus with the picture's own depth (a PBR height map) when it has one */
+	let useGivenDepth = $state(true);
+	/** another model draws the branches (inpainting, edit models); null = the Explorer's path */
+	let redrawModels = $state<RedrawModel[]>([]);
+	let redrawWith = $state<string | null>(null);
+	let redrawMode = $state<'auto' | 'inpaint' | 'edit'>('auto');
+	let redrawStrength = $state(1);
+	let redrawPrompt = $state('');
+	let redrawSteps = $state<number | null>(null);
+	let redrawSize = $state<number | null>(null);
+	const redrawer = $derived(redrawModels.find((m) => m.model_id === redrawWith) ?? null);
+	/** the chosen mode if this model has it (a mode kept from another model falls back) */
+	const redrawModeFor = $derived(
+		redrawer &&
+			((redrawMode === 'edit' && !redrawer.edit) || (redrawMode === 'inpaint' && !redrawer.inpaint))
+			? 'auto'
+			: redrawMode
+	);
+	const redrawEngine = $derived(
+		redrawer ? (redrawModeFor === 'auto' ? redrawer.engine : redrawModeFor) : null
+	);
 	let depthModel = $state<string | null>(null);
 
 	async function refocus() {
-		const res = await refocusImage({ aperture, depthOfField, useDepth, depthModel });
+		const res = await refocusImage({
+			aperture,
+			depthOfField,
+			useDepth,
+			depthModel,
+			useGiven: useGivenDepth
+		});
 		if (res?.in_focus_mask_base64) preset('deblur');
 	}
 
@@ -109,6 +138,15 @@
 	let moveStart = $state('anchored');
 	/** the prompt for the new part: surroundings (default), a vision model's, or the picture's */
 	let movePrompt = $state<MovePrompt>('scene');
+
+	let turnBy = $state(4);
+	async function turn(yaw: number, pitch: number) {
+		const [at, lock] = MOVE_STARTS[moveStart] ?? MOVE_STARTS.anchored;
+		if (await turnView(yaw, pitch, at, useDepth ? depthModel : null)) {
+			lockLow = lock;
+			variations = Math.max(variations, 4);
+		}
+	}
 
 	async function move(m: CameraMove) {
 		const [at, lock] = MOVE_STARTS[moveStart] ?? MOVE_STARTS.anchored;
@@ -182,6 +220,11 @@
 			llms = await get<string[]>('/system/models/llm');
 		} catch {
 			llms = [];
+		}
+		try {
+			redrawModels = (await get<RedrawModel[]>('/lab/redraw-models')).filter((m) => m.engine);
+		} catch {
+			redrawModels = [];
 		}
 		try {
 			depthModels = await get<string[]>('/lab/depth-models');
@@ -348,6 +391,20 @@
 	});
 
 	async function branch() {
+		if (redrawer) {
+			viewing = null;
+			await redrawRegion({
+				model: redrawer,
+				mode: redrawModeFor,
+				candidates: Math.min(8, Math.max(1, variations)),
+				strength: redrawStrength,
+				prompt: redrawPrompt,
+				steps: redrawSteps,
+				size: redrawSize
+			});
+			if (explore.branches?.branches.length) viewing = 1;
+			return;
+		}
 		if (specs.length > 12) {
 			explore.error = `At most 12 branches at once (${specs.length} chosen).`;
 			return;
@@ -420,7 +477,11 @@
 		const regions = (explore.found?.regions ?? [])
 			.filter((r, i) => fixPicked.includes(i) && r.mask_base64)
 			.map((r) => ({ mask: r.mask_base64 as string, label: r.label }));
-		return autoFix({ candidates: fixCandidates, regions: regions.length ? regions : undefined });
+		return autoFix({
+			candidates: fixCandidates,
+			regions: regions.length ? regions : undefined,
+			redrawModel: redrawWith
+		});
 	}
 
 	// the Explorer's own settings stay across restarts (its place is kept with the session)
@@ -440,6 +501,9 @@
 			findTargets,
 			findCustom,
 			fixCandidates,
+			redrawWith,
+			redrawMode,
+			redrawStrength,
 			panAmount,
 			moveStart,
 			movePrompt,
@@ -465,6 +529,11 @@
 			num('lockLow', (n) => (lockLow = n));
 			num('zoomContext', (n) => (zoomContext = n));
 			num('fixCandidates', (n) => (fixCandidates = n));
+			num('redrawStrength', (n) => (redrawStrength = n));
+			if (typeof s.redrawWith === 'string' || s.redrawWith === null)
+				redrawWith = s.redrawWith as string | null;
+			if (s.redrawMode === 'auto' || s.redrawMode === 'inpaint' || s.redrawMode === 'edit')
+				redrawMode = s.redrawMode;
 			if (Array.isArray(s.findTargets))
 				findTargets = s.findTargets.filter((t): t is string => typeof t === 'string');
 			if (typeof s.findCustom === 'string') findCustom = s.findCustom;
@@ -874,7 +943,81 @@
 					>
 				</div>
 			</div>
-			<div>
+			{#if !compact && redrawModels.length}
+				<div class="flex flex-wrap items-end gap-3">
+					<label
+						class="text-xs"
+						title="An inpainting model (FLUX.1 Fill, SD/SDXL inpainting) or an edit model (Kontext, Qwen-Image-Edit, FLUX.2) draws the marked region instead of this model's path: better for pans, zoom outs and fixes"
+						>Drawn by
+						<select class={ui.sized(ui.smallInput, 'w-72')} bind:value={redrawWith}>
+							<option value={null}>this model's path (Explorer)</option>
+							{#each redrawModels as m (m.model_id)}
+								<option value={m.model_id}>{m.model_id} — {m.note}</option>
+							{/each}
+						</select>
+					</label>
+					{#if redrawer}
+						{#if redrawer.inpaint && redrawer.edit}
+							<label class="text-xs"
+								>Redraw
+								<select class={ui.sized(ui.smallInput, 'w-44')} bind:value={redrawMode}>
+									<option value="auto">the region (inpaint)</option>
+									<option value="edit">the picture, keep the region</option>
+								</select>
+							</label>
+						{/if}
+						{#if redrawEngine === 'inpaint'}
+							<label class="text-xs"
+								>New
+								<select class={ui.sized(ui.smallInput, 'w-36')} bind:value={redrawStrength}>
+									<option value={1}>all (outpaint)</option>
+									<option value={0.85}>mostly</option>
+									<option value={0.6}>keep the look</option>
+									<option value={0.4}>subtle</option>
+								</select>
+							</label>
+						{/if}
+						<label class="text-xs"
+							>Steps
+							<input
+								type="number"
+								min="1"
+								max="150"
+								placeholder="model's"
+								class={ui.sized(ui.smallInput, 'w-20')}
+								bind:value={redrawSteps}
+							/>
+						</label>
+						<label
+							class="text-xs"
+							title="The longer side the model draws at (the result is fitted back): smaller is faster"
+							>Size
+							<input
+								type="number"
+								min="64"
+								max="2048"
+								step="64"
+								placeholder="model's"
+								class={ui.sized(ui.smallInput, 'w-24')}
+								bind:value={redrawSize}
+							/>
+						</label>
+					{/if}
+				</div>
+				{#if redrawer}
+					<label class="block text-xs"
+						>{redrawEngine === 'edit' ? 'Instruction' : 'Prompt for the region'}
+						<input
+							class={ui.smallInput}
+							placeholder={redrawEngine === 'edit'
+								? 'e.g. extend the meadow to the left; sharpen the eyes (empty: natural detail, keep the rest)'
+								: "empty: the picture's prompt"}
+							bind:value={redrawPrompt}
+						/>
+					</label>
+				{/if}
+			{/if}
+			<div class:hidden={!!redrawer}>
 				<label
 					class="flex items-center justify-between text-xs text-gray-600 dark:text-gray-300"
 					for="explore_step"
@@ -896,10 +1039,10 @@
 			</div>
 			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 				<label class="text-xs"
-					>New noise (variations)
+					>{redrawer ? 'Candidates' : 'New noise (variations)'}
 					<input type="number" min="0" max="12" class={ui.smallInput} bind:value={variations} />
 				</label>
-				{#if !compact}
+				{#if !compact && !redrawer}
 					<label class="text-xs"
 						>Mix in a prompt (embedding average)
 						<div class="flex gap-2">
@@ -922,13 +1065,14 @@
 				{/if}
 				<label
 					class="text-xs"
+					class:hidden={!!redrawer}
 					title="Branches keep the coarse structure of the region and get new detail: for fixing details, deblurring, or variations that keep the layout"
 					>Keep the region's structure
 					<select class={ui.smallInput} bind:value={lockLow}>
 						{#each LOCKS as [v, text] (v)}<option value={v}>{text}</option>{/each}
 					</select>
 				</label>
-				{#if !compact}
+				{#if !compact && !redrawer}
 					<div
 						class="text-xs"
 						title="Stronger guidance inside the region sharpens it and makes it follow the prompt; weaker outside lets the rest relax (SD 1.x, SDXL, SD 3.x)"
@@ -960,7 +1104,7 @@
 						</div>
 					</div>
 				{/if}
-				{#if hasLora && !compact}
+				{#if hasLora && !compact && !redrawer}
 					<label class="text-xs"
 						>LoRA weights to try
 						<input class={ui.smallInput} placeholder="e.g. 0, 0.5, 1.5" bind:value={loraWeights} />
@@ -969,8 +1113,10 @@
 			</div>
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<span class={ui.help}
-					>{specs.length} branch{specs.length === 1 ? '' : 'es'} · {regionText} · each renders steps {explore.step}–{steps -
-						1}</span
+					>{#if redrawer}{Math.min(8, Math.max(1, variations))} candidates by {redrawer.model_id} · {explore.mask
+							? 'in the marked region'
+							: 'mark the region first'}{:else}{specs.length} branch{specs.length === 1 ? '' : 'es'} ·
+						{regionText} · each renders steps {explore.step}–{steps - 1}{/if}</span
 				>
 				<div class="flex gap-2">
 					{#if compact}
@@ -981,8 +1127,8 @@
 					<button
 						type="button"
 						class={ui.primaryButton}
-						disabled={busy || !specs.length}
-						onclick={branch}>Render branches</button
+						disabled={busy || (redrawer ? !explore.mask : !specs.length)}
+						onclick={branch}>{redrawer ? 'Redraw' : 'Render branches'}</button
 					>
 				</div>
 			</div>
@@ -1163,9 +1309,10 @@
 					<p class={ui.help}>
 						<b>Find</b> asks a detector (OWLv2 or Grounding DINO, under Models → Vision) where the
 						faces, eyes, hands or text are. Click a found region to mark it, or let
-						<b>Auto fix</b> do each: zoom in, branch {fixCandidates} candidates that keep the structure,
-						paste back the best (more detail, the look kept, no seam). With nothing found it fixes the
-						marked region.
+						<b>Auto fix</b> do each: zoom in, {redrawWith
+							? `let ${redrawWith} draw ${fixCandidates} candidates (Drawn by, under Branch)`
+							: `branch ${fixCandidates} candidates that keep the structure`}, paste back the best
+						(more detail, the look kept, no seam). With nothing found it fixes the marked region.
 					</p>
 					<div class="flex flex-wrap items-center gap-1.5 text-xs">
 						{#each FIND_TARGETS as t (t)}
@@ -1325,7 +1472,7 @@
 			</div>
 
 			<div class="{ui.card} space-y-3">
-				<h3 class="font-semibold">5 · Pan and zoom out</h3>
+				<h3 class="font-semibold">5 · Pan, zoom out, turn</h3>
 				<p class={ui.help}>
 					Move the view: the kept part stays exactly; the new part (pre-filled with a smooth
 					continuation of the kept one) and a ring along the seam are marked. <b>Start</b> sets
@@ -1334,8 +1481,12 @@
 					noise. The <b>prompt for the new part</b> asks for the surroundings by default (the
 					picture's own prompt would ask for its subject again), or a vision model describes them
 					(✨ Describe's model); edit it above. Render branches, compare (each shows its
-					<i>seam</i>: about 1 = invisible), and <b>Continue from here</b> on the best one. Pans build
-					a panorama.
+					<i>seam</i>: about 1 = invisible), and <b>Continue from here</b> on the best one. Pans
+					build a panorama. With an inpainting model under Branch → <b>Drawn by</b> (FLUX.1 Fill,
+					SD/SDXL inpainting) the new part is drawn by it: <b>Redraw</b>, new <i>all</i>.
+					<b>Turn</b> rotates the view a few degrees by depth (a depth model, or the height map of a PBR
+					set explored from Maps): near things move against far ones and what was hidden is marked the
+					same way.
 				</p>
 				<div class="flex flex-wrap items-end gap-3">
 					<div class="flex items-center gap-1" role="group" aria-label="Pan">
@@ -1387,6 +1538,38 @@
 						{/each}
 					</div>
 				</div>
+				<div class="flex flex-wrap items-end gap-3">
+					<div class="flex items-center gap-1" role="group" aria-label="Turn">
+						<span
+							class="text-xs text-gray-600 dark:text-gray-300"
+							title="Turn the view slightly around the focal plane by depth: near things move against far ones, what was hidden is marked to draw"
+							>Turn</span
+						>
+						{#each [[-1, 0, '↶', 'left'], [1, 0, '↷', 'right'], [0, 1, '⤒', 'up'], [0, -1, '⤓', 'down']] as const as [y, p, label, name] (name)}
+							<button
+								type="button"
+								class={ui.secondaryButton}
+								disabled={busy}
+								aria-label="Turn {name}"
+								onclick={() => turn(y * turnBy, p * turnBy)}>{label}</button
+							>
+						{/each}
+					</div>
+					<label class="text-xs"
+						>By
+						<select class={ui.sized(ui.smallInput, 'w-20')} bind:value={turnBy}>
+							<option value={2}>2°</option>
+							<option value={4}>4°</option>
+							<option value={8}>8°</option>
+						</select>
+					</label>
+					<span class={ui.help}
+						>depth: {explore.depth?.label ??
+							(useDepth && depthModels.length
+								? (depthModel ?? 'the depth model')
+								: 'install a depth model (or explore a PBR set from Maps)')}</span
+					>
+				</div>
 				{#if explore.panorama?.image}
 					<p class="flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
 						Panorama: {explore.panorama.views + 1} views
@@ -1429,6 +1612,12 @@
 							<option value={0.2}>deep</option>
 						</select>
 					</label>
+					{#if explore.depth}
+						<label class="flex items-center gap-1 text-xs"
+							><input type="checkbox" bind:checked={useGivenDepth} /> Use {explore.depth
+								.label}</label
+						>
+					{/if}
 					<label class="flex items-center gap-1 text-xs"
 						><input type="checkbox" bind:checked={useDepth} /> Depth model</label
 					>

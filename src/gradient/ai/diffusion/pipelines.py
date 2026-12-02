@@ -311,6 +311,11 @@ def generate_images(
         negative_prompt = normalize_prompt(request.negative_prompt)
     call_signature = inspect.signature(pipe.__call__).parameters
     call_params = set(call_signature)
+    if "mask_image" in call_params and not (call_overrides or {}).get("mask_image"):
+        raise ValueError(
+            f"{request.model_id} is an inpainting model: it fills a marked region. Use it in the "
+            "Lab's Explorer (Redraw with), for pans and zoom outs, or in Auto fix."
+        )
     params.update(
         pipeline=type(pipe).__name__,
         family=entry.family,
@@ -473,6 +478,12 @@ def generate_images(
             raise ValueError("image_base64 is required for image-to-image")
         if strength is not None and "strength" in call_params:
             kwargs["strength"] = strength
+            steps = request.num_inference_steps
+            if init_image_b64 is not None and not request.custom_sigmas and steps * strength < 1:
+                raise ValueError(
+                    f"Strength {strength:g} of {steps} steps runs no step: raise the steps or "
+                    f"the strength (at least {1 / steps:.2f})"
+                )
 
     if call_overrides:
         kwargs.update(call_overrides)

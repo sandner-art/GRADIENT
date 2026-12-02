@@ -137,6 +137,67 @@ async def make_maps(request: MapsRequest = Body(...)):
     return {**result, "source_output_id": request.output_id}
 
 
+class RelightRequest(BaseModel):
+    set_id: str
+    base: Literal["albedo", "picture"] = Field(
+        default="albedo", description="Light the albedo, or the picture itself (picture_base64)"
+    )
+    picture_base64: str | None = Field(default=None, description="The source picture")
+    preset: str | None = Field(
+        default=None, description="A light preset (GET /pbr/relight/presets); null = one sun"
+    )
+    options: dict | None = Field(
+        default=None,
+        description="RelightOptions fields over the base's defaults (lights, ambient, "
+        "normal_strength, ao_strength, specular, roughness, metallic, exposure, tile_x, tile_y)",
+    )
+
+
+@router.get("/pbr/relight/presets", summary="The light presets (as in the Maps view)")
+async def relight_presets():
+    from gradient.ai.pbr.relight import PRESETS
+
+    return {name: [light.model_dump() for light in lights] for name, lights in PRESETS.items()}
+
+
+@router.post("/pbr/relight", summary="Relight a map set (as the Maps view's lit preview)")
+async def relight_set(request: RelightRequest = Body(...)):
+    """For scripts and other apps: the same lighting as the lit preview, on the server.
+    Lamps wrap across the set's seamless edges unless the options say otherwise."""
+    from gradient.ai.lab.imaging import to_b64
+    from gradient.ai.pbr import relight as R
+
+    try:
+        folder = maps.set_folder(request.set_id)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=f"No map set {request.set_id}") from e
+    try:
+        _, side = R.set_maps(folder)
+        seamless = (side.get("gradient") or {}).get("seamless") or {}
+        o = R.options_for(
+            request.base,
+            request.preset,
+            tile_x=bool(seamless.get("x")),
+            tile_y=bool(seamless.get("y")),
+        )
+        if request.options:
+            o = R.RelightOptions.model_validate({**o.model_dump(), **request.options})
+        picture = None
+        if request.base == "picture":
+            if not request.picture_base64:
+                raise ValueError("Lighting the picture needs picture_base64")
+            picture = await asyncio.to_thread(decode_image, request.picture_base64)
+        img = await asyncio.to_thread(R.relight_set, folder, o, picture)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {
+        "image_base64": to_b64(img),
+        "width": img.width,
+        "height": img.height,
+        "options": o.model_dump(),
+    }
+
+
 @router.get("/pbr/maps/{set_id}/files/{file}", summary="One file of a map set")
 async def map_file(set_id: str, file: str):
     try:

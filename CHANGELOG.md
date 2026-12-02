@@ -38,6 +38,18 @@
 - **Auto fix**: each found (or the marked) region is zoomed in, 2–8 candidates are branched with the structure kept, and the best is pasted back: ranked by new detail, how much of the look is kept, and the seam. The result is explored as the picture; the report says which candidate won and why.
 - Branches with a region show **★ best**: the one Auto fix would choose.
 
+### Redraw with inpainting and edit models
+- **Drawn by** (Explorer → *3 · Branch*): another model draws the marked region instead of the Explorer's path. **Inpainting models** (FLUX.1 Fill [dev], SD 1.5 and SDXL inpainting, new in the catalog) for pans, zoom outs and fixes; **any model's own inpaint pipeline** (derived, sharing its weights: SD 1.x, SDXL, SD 3.x, FLUX.1, FLUX.2 [klein], Qwen-Image, Z-Image, Chroma); **edit models** (FLUX.1 Kontext [dev] and Qwen-Image-Edit-2511, new in the catalog; FLUX.2) take an instruction and redraw only the region (Kontext inpainting) or the whole picture with the region kept. Candidates come back as branches: seam, detail, ★ best, Paste back; *Continue from here* opens one as the picture (zooms and the panorama stay). Options: how much is new (all … subtle), steps, the size it draws at.
+- **Auto fix** uses the *Drawn by* model too (strength 0.6: the look kept).
+- An inpainting model in Text-to-Image says where it works instead of failing inside diffusers.
+
+### PBR maps × diffusion
+- **Explore it** (Maps view, under the lit preview): the relit image opens in the Explorer with the set's **height map as its depth**. Branch the whole image with *Keep the region's structure* so the model makes the new light natural while the light and the forms stay; **Refocus** and **Turn** use the height (near = high) instead of a depth model.
+- **Turn** (Explorer → *5 · Pan, zoom out, turn*): ↶ ↷ ⤒ ⤓ by 2°, 4° or 8°: the view rotates around the focal plane by depth (a depth model, or the height map); near things move against far ones, the nearest wins, and what was hidden is pre-filled and marked to draw (branches or *Drawn by* an inpainting model). The depth moves with the view, so turns add up.
+- **PBR maps × diffusion** (a built-in experiment): renders a picture (or takes a gallery image), makes its maps, relights it with light presets, then makes each relit image natural by image-to-image at several strengths and by the Explorer with the structure kept, and measures how much of the new light survives, how much structure stays, the new detail and the change; it also refocuses by the height map and turns the view, the uncovered part redrawn. Report, table, summary and a sheet per preset.
+- Relighting on the server: `POST /pbr/relight` (a set, its albedo or the picture, a preset or any lights; lamps wrap across the set's seamless edges) and `GET /pbr/relight/presets`, the same lighting as the lit preview.
+- Image-to-image whose strength runs no step (strength × steps below 1) says so instead of failing in the pipeline.
+
 ### Sizes
 - **512×768** among the size presets, and **★ Recommended for …**: the sizes the model's family was trained for, shown in green beside the presets (a note when the current size isn't one of them). The list is `config/resolutions.yaml`, easy to extend: families, aliases (`like`), and name patterns for checkpoints with no family.
 
@@ -59,6 +71,8 @@
 
 ### API
 - `POST /lab/fix/detect`, `POST /lab/fix/auto`, `GET /lab/detectors`, `GET /system/resolutions`.
+- `POST /lab/fix/orbit` (turn the view by depth); `/lab/fix/refocus` takes `depth_base64` (a given depth, e.g. a height map) and `depth_label`; `POST /pbr/relight`, `GET /pbr/relight/presets`.
+- `POST /lab/fix/redraw` (branches from another model), `GET /lab/redraw-models`; `/lab/fix/auto` takes `redraw_model` and `redraw_strength`.
 - `POST /lab/fix/zoom`, `/lab/fix/paste`, `/lab/fix/upscale`, `/lab/fix/canvas`, `/lab/fix/refocus` and `GET /lab/depth-models`; branches report `sharpness` and `seam`, and take `guidance_inside` / `guidance_outside`. Lab runs no longer store their input pictures in the run's settings.
 
 ## 0.11.0 (2026-12-02)

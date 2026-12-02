@@ -5,6 +5,7 @@
 import type { GalleryFilter, ImageToImageRequest, Text2ImageRequest } from '#lib/types.js';
 import { baseProblem, baseRequest, lab } from '#lib/lab/labState.svelte.js';
 import {
+	explore,
 	loadImage,
 	openFromParams,
 	openPicture,
@@ -229,7 +230,9 @@ function imageSize(src: string): Promise<{ width: number; height: number }> {
 export async function explorePicture(
 	imageUrl: string,
 	source: string,
-	params: Record<string, unknown> = {}
+	params: Record<string, unknown> = {},
+	/** depth that comes with the picture (a PBR set's height map): Refocus and Turn use it */
+	depth: { url: string; label: string } | null = null
 ) {
 	try {
 		const saved = requestFromParams(params);
@@ -246,6 +249,7 @@ export async function explorePicture(
 		const dataUrl = await toDataUrl(imageUrl);
 		const { width, height } = await imageSize(dataUrl);
 		openPicture(dataUrl, width, height, request, source);
+		if (depth) explore.depth = { image: await toDataUrl(depth.url), label: depth.label };
 	} catch (e) {
 		notify(apiErrorMessage(e), 'error');
 		return;

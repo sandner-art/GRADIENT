@@ -17,9 +17,11 @@ import type {
 	DetectResponse,
 	FixAutoResponse,
 	FixCanvasResponse,
+	FixOrbitResponse,
 	FixPasteResponse,
 	FixUpscaleResponse,
 	FixZoomResponse,
+	RedrawModel,
 	RefocusResponse,
 	Text2ImageRequest
 } from '#lib/types.js';
@@ -63,6 +65,9 @@ export const explore = $state<{
 	refocused: RefocusResponse | null;
 	/** regions the detector found in the current image */
 	found: DetectResponse | null;
+	/** depth that came with the picture (a PBR set's height map; white = near), used by
+	 *  Refocus and Turn instead of a depth model */
+	depth: { image: string; label: string } | null;
 	/** the latest Auto fix: what it chose per region */
 	autofix: FixAutoResponse | null;
 	start: ExploreStartResponse | null;
@@ -82,6 +87,7 @@ export const explore = $state<{
 	refocused: null,
 	found: null,
 	autofix: null,
+	depth: null,
 	start: null,
 	mask: null,
 	map: null,
@@ -159,6 +165,7 @@ export function openSession(session: ExploreSession) {
 	explore.refocused = null;
 	explore.found = null;
 	explore.autofix = null;
+	explore.depth = null;
 	clearResults();
 	explore.step = 0;
 }
@@ -251,10 +258,32 @@ export async function renderBranches(
 	if (res) explore.branches = res;
 }
 
-/** Step into a branch: it becomes the image, the path grows by one. */
+/** Step into a branch: it becomes the image, the path grows by one. A branch another model
+ * redrew has no path: it opens as the picture (zooms and the panorama stay). */
 export async function continueFrom(branch: ExploreBranch) {
-	if (!explore.session) return;
-	explore.session.path = [...explore.session.path, branch.op];
+	const s = explore.session;
+	if (!s) return;
+	if (branch.op.kind === 'redraw') {
+		const { zooms, panorama, depth } = explore;
+		const mask = explore.mask;
+		const w = s.base_request.width ?? 512;
+		const h = s.base_request.height ?? 512;
+		openPicture(
+			`data:image/png;base64,${branch.image_base64}`,
+			w,
+			h,
+			s.base_request,
+			`${branch.label} · ${s.source}`,
+			Math.max(w, h)
+		);
+		explore.zooms = zooms;
+		explore.panorama = panorama;
+		explore.depth = depth; // same view: its depth still fits
+		explore.mask = mask;
+		await loadImage();
+		return;
+	}
+	s.path = [...s.path, branch.op];
 	clearResults(true);
 	await loadImage();
 }
@@ -544,6 +573,51 @@ export async function cameraMove(
 	return ok;
 }
 
+/**
+ * Turn the view slightly (degrees; yaw + right, pitch + up) around the focal plane by depth:
+ * the picture's own depth (a height map) or a depth model. What was hidden is pre-filled and
+ * marked; branch or redraw it like a pan. The moved depth goes with the new view.
+ */
+export async function turnView(
+	yaw: number,
+	pitch: number,
+	startAt = 0.25,
+	depthModel: string | null = null
+): Promise<boolean> {
+	const s = explore.session;
+	const start = explore.start;
+	if (!s || !start) return false;
+	const given = explore.depth;
+	const res = await run('Turning the view…', () =>
+		post<FixOrbitResponse>('/lab/fix/orbit', {
+			image_base64: start.image_base64,
+			yaw,
+			pitch,
+			depth_model: depthModel,
+			...(given ? { depth_base64: given.image, depth_label: given.label } : {})
+		})
+	);
+	if (!res) return false;
+	const arrow = yaw ? (yaw > 0 ? '↷' : '↶') : pitch > 0 ? '⤒' : '⤓';
+	const view = `data:image/png;base64,${res.image_base64}`;
+	const longest = Math.max(res.width, res.height);
+	openPicture(
+		view,
+		res.width,
+		res.height,
+		s.base_request,
+		`turn ${arrow} ${Math.abs(yaw || pitch)}°`,
+		longest
+	);
+	if (given)
+		explore.depth = { image: `data:image/png;base64,${res.view_depth_base64}`, label: given.label };
+	explore.mask = res.mask_base64;
+	const ok = await loadImage();
+	const steps = explore.start?.steps ?? 1;
+	explore.step = Math.min(steps - 1, Math.round(steps * startAt));
+	return ok;
+}
+
 /** The panorama with the current view placed (PNG data URL). */
 export async function panoramaNow(): Promise<string | null> {
 	const p = explore.panorama;
@@ -563,10 +637,13 @@ export async function refocusImage(o: {
 	useDepth: boolean;
 	/** an installed depth model (null: the setting, else the first installed) */
 	depthModel?: string | null;
+	/** the picture's own depth (explore.depth) instead of a model, when it has one */
+	useGiven?: boolean;
 }): Promise<RefocusResponse | null> {
 	const s = explore.session;
 	const start = explore.start;
 	if (!s || !start) return null;
+	const given = o.useGiven === false ? null : explore.depth;
 	const res = await run('Refocusing…', () =>
 		post<RefocusResponse>('/lab/fix/refocus', {
 			image_base64: start.image_base64,
@@ -574,17 +651,61 @@ export async function refocusImage(o: {
 			aperture: o.aperture,
 			depth_of_field: o.depthOfField,
 			use_depth: o.useDepth,
-			depth_model: o.depthModel ?? null
+			depth_model: o.depthModel ?? null,
+			...(given ? { depth_base64: given.image, depth_label: given.label } : {})
 		})
 	);
 	if (!res) return null;
 	const view = `data:image/png;base64,${res.image_base64}`;
 	const longest = Math.max(res.width, res.height);
+	const kept = explore.depth;
 	openPicture(view, res.width, res.height, s.base_request, `refocus · ${s.source}`, longest);
+	explore.depth = kept; // the same view: its depth still fits
 	explore.refocused = res;
 	explore.mask = res.in_focus_mask_base64;
 	await loadImage();
 	return res;
+}
+
+export interface RedrawOptions {
+	model: RedrawModel;
+	mode: 'auto' | 'inpaint' | 'edit';
+	candidates: number;
+	strength: number;
+	/** inpaint: what the region shows (empty: the picture's prompt); edit: the instruction */
+	prompt: string;
+	steps: number | null;
+	/** longer side to redraw at; null = the model's size */
+	size: number | null;
+}
+
+/** Redraw the marked region with another model (an inpainting or edit model): the
+ * candidates come back as branches (Paste back, Continue from here, ★ best work as usual). */
+export async function redrawRegion(o: RedrawOptions) {
+	const s = explore.session;
+	const start = explore.start;
+	if (!s || !start) return;
+	if (!explore.mask) {
+		explore.error = 'Mark the region to redraw first (after a pan or zoom out it is marked).';
+		return;
+	}
+	const mode = o.mode === 'auto' ? o.model.engine : o.mode;
+	const prompt = o.prompt.trim() || (mode === 'edit' ? '' : s.base_request.prompt);
+	const res = await run(`Redrawing the region with ${o.model.model_id}…`, () =>
+		post<ExploreBranchesResponse>('/lab/fix/redraw', {
+			image_base64: start.image_base64,
+			mask_base64: explore.mask,
+			model_id: o.model.model_id,
+			prompt,
+			negative_prompt: s.base_request.negative_prompt ?? null,
+			mode: o.mode,
+			candidates: o.candidates,
+			strength: o.strength,
+			steps: o.steps,
+			size: o.size
+		})
+	);
+	if (res) explore.branches = res;
 }
 
 /** Find faces, eyes, hands, text (or any phrase) in the current image: regions to fix. */
@@ -610,6 +731,7 @@ export async function findRegions(targets: string[], threshold = 0.2) {
 export async function autoFix(o: {
 	candidates: number;
 	regions?: { mask: string; label: string }[];
+	redrawModel?: string | null;
 }) {
 	const s = explore.session;
 	const start = explore.start;
@@ -627,7 +749,8 @@ export async function autoFix(o: {
 				mask_base64: r.mask,
 				label: r.label === 'marked' ? null : r.label
 			})),
-			candidates: o.candidates
+			candidates: o.candidates,
+			redraw_model: o.redrawModel ?? null
 		})
 	);
 	if (!res) return;
