@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from typing import Any
@@ -138,6 +139,7 @@ def _xyz_summary(response: XYZGridResponse) -> dict[str, Any]:
 def register_lab_kind(tool: str, fn, request_model: type[BaseModel], save: bool = True) -> str:
     """Lab tools run as interactive jobs; their results are saved as gallery runs
     (unless `save` is False: previews and suggestions that make no new images)."""
+    from gradient.ai.lab.stamp import stamp_result
     from gradient.gallery.store import record_lab_run
 
     kind = f"lab_{tool}"
@@ -145,6 +147,8 @@ def register_lab_kind(tool: str, fn, request_model: type[BaseModel], save: bool 
     async def handler(job: Job):
         request = request_model.model_validate(job.payload)
         response = await run_gpu_task(fn, request)
+        # settings and "which map is this" inside every PNG (downloads, gallery maps/)
+        response = await asyncio.to_thread(stamp_result, tool, request, response)
         if not save:
             return response
         try:

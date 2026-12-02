@@ -7,6 +7,7 @@
 	import { quantOptions } from '#lib/components/shared/QuantizationSelect.svelte';
 	import { baseProblem, baseRequest, lab, runLabJob } from '#lib/lab/labState.svelte.js';
 	import * as ui from '#lib/lab/ui.js';
+	import LabImage from './LabImage.svelte';
 	import type { LocalModel, QuantOption, QuantReportResponse } from '#lib/types.js';
 	import { apiErrorMessage } from '#lib/utils/format.js';
 
@@ -215,10 +216,12 @@
 					</tbody>
 				</table>
 			</div>
-			<img
-				src="data:image/png;base64,{result.image_base64}"
+			<LabImage
+				b64={result.image_base64}
 				alt="One row per precision, one column per seed"
+				wrap="inline-block max-w-full"
 				class="max-w-full rounded border border-gray-200 dark:border-gray-700"
+				file={{ tool: 'quantization', map: 'overview', model: result.model_id }}
 			/>
 			{#each result.variants.filter((v) => v.strip_base64) as v (v.quantization)}
 				<div>
@@ -230,10 +233,17 @@
 						{v.label}: reference | quantized | difference</button
 					>
 					{#if open === v.quantization}
-						<img
-							src="data:image/png;base64,{v.strip_base64}"
+						<LabImage
+							b64={v.strip_base64 ?? ''}
 							alt="Per seed: reference, quantized and the difference"
-							class="mt-2 max-w-md rounded border border-gray-200 dark:border-gray-700"
+							wrap="mt-2 inline-block max-w-md"
+							class="max-w-full rounded border border-gray-200 dark:border-gray-700"
+							file={{
+								tool: 'quantization',
+								map: 'strip',
+								item: v.quantization,
+								model: result.model_id
+							}}
 						/>
 					{/if}
 				</div>

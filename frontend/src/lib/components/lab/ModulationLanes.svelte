@@ -7,6 +7,7 @@
 	import { cachedLayers, fetchLayers } from '#lib/lab/layers.svelte.js';
 	import { cleanLane, countMatches, laneProblem, laneSteps } from '#lib/lab/math.js';
 	import * as ui from '#lib/lab/ui.js';
+	import LabImage from './LabImage.svelte';
 	import type {
 		ImageResult,
 		ModulationLane,
@@ -411,19 +412,31 @@
 			<div class="grid grid-cols-2 gap-3">
 				{#if baseline && !skipBaseline}
 					<figure>
-						<img
-							src={ui.png(baseline.image.image_base64)}
+						<LabImage
+							b64={baseline.image.image_base64}
 							alt="Without lanes"
 							class="h-auto w-full rounded"
+							file={{
+								tool: 'modulation',
+								map: 'without-lanes',
+								seed: baseline.image.seed,
+								model: lab.base.model_id
+							}}
 						/>
 						<figcaption class={ui.help}>Without lanes · seed {baseline.image.seed}</figcaption>
 					</figure>
 				{/if}
 				<figure>
-					<img
-						src={ui.png(modulated.image_base64)}
+					<LabImage
+						b64={modulated.image_base64}
 						alt="With lanes"
 						class="h-auto w-full rounded"
+						file={{
+							tool: 'modulation',
+							map: 'with-lanes',
+							seed: modulated.seed,
+							model: lab.base.model_id
+						}}
 					/>
 					<figcaption class={ui.help}>
 						With lanes · seed {modulated.seed}{applied.length ? ` · ${applied.join(', ')}` : ''}

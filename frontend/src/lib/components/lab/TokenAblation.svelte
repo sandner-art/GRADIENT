@@ -7,6 +7,7 @@
 	import { baseProblem, baseRequest, lab, runLabJob } from '#lib/lab/labState.svelte.js';
 	import { parseWordList } from '#lib/lab/math.js';
 	import * as ui from '#lib/lab/ui.js';
+	import LabImage from './LabImage.svelte';
 	import type {
 		AblationRequest,
 		AblationResponse,
@@ -153,20 +154,29 @@
 
 			<div class="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
 				<figure>
-					<img
-						src={ui.png(result.base_image_base64)}
+					<LabImage
+						b64={result.base_image_base64}
 						alt="Full prompt"
 						class="h-auto w-full rounded"
+						file={{ tool: 'ablation', map: 'render', seed: result.seed, model: lab.base.model_id }}
 					/>
 					<figcaption class={ui.help}>Full prompt</figcaption>
 				</figure>
 				<ol class="space-y-2">
 					{#each result.results as r, i (i)}
 						<li class="flex gap-3 rounded border border-gray-200 p-2 dark:border-gray-700">
-							<img
-								src={ui.img(picture(r))}
+							<LabImage
+								b64={picture(r)}
 								alt="Effect of {r.word}"
-								class="h-20 w-20 flex-none rounded object-cover"
+								wrap="block flex-none"
+								class="h-20 w-20 rounded object-cover"
+								file={{
+									tool: 'ablation',
+									map: picture(r) === r.ablated_image_base64 ? 'without' : 'effect',
+									item: r.word,
+									seed: result.seed,
+									model: lab.base.model_id
+								}}
 							/>
 							<div class="min-w-0 flex-1">
 								<div class="flex items-baseline justify-between gap-2">

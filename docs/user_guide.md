@@ -31,6 +31,15 @@ Deleted images go to `<outputs>/.trash/<run>/`, not straight to the recycle bin;
 
 **Metadata.** Each PNG carries the full settings as JSON (`grad_parameters`) and an A1111-style `parameters` text (prompt, negative prompt, steps, sampler, CFG, seed, size, model, LoRAs). Image managers, taggers and other UIs that read A1111 metadata can show and search them.
 
+### Reading settings from an image file
+
+Drop an image file anywhere on GRADIENT. It reads the settings inside: GRADIENT's own, A1111 / Forge / SD.Next and Civitai downloads (PNG text, or EXIF in JPEG and WEBP), ComfyUI (the sampler, prompts, size, checkpoint and LoRAs of the workflow) and InvokeAI. The dialog lists them and what can't be carried over: a Karras schedule, hires fix, an SDE sampler, a model or LoRA that isn't installed here (models and LoRAs are matched by name; an unmatched model keeps the current one). Then:
+- **Use settings** (or **With a new seed**) loads them into Text-to-Image;
+- **Send to Lab** loads them into the Lab; for a Lab image it says **Open in <tool>** and opens the tool that made it;
+- **Use as input image** puts the file into Image-to-Image (with its settings, if any).
+
+A1111 prompts load with A1111 prompt syntax, so `(word:1.2)` keeps its weight. Samplers carry over for SD 1.x / SDXL-type models; flow-matching models (FLUX, SD 3.5, Qwen-Image…) keep their own sampler. Dropping onto Image-to-Image's input box still sets the input image directly.
+
 ### Experiments
 
 An experiment collects the runs that answer one question ("Does Q5_K_M keep the detail of the full FLUX.3?"), with your notes and a log. Start one in the header (the *Experiment* button: a name, **Start**) or in Gallery → *Experiments* (with the question). While it is **active** (green in the header), every job you queue belongs to it: renders, XYZ grids, Lab tools, Explorer branches and jobs from ArtAgents. **Stop** ends that; jobs then belong to no experiment. Images made earlier join with **Add to experiment…** in the gallery's selection bar (or right-click a selection when one is active); a grid or Lab run joins as a whole.
@@ -272,6 +281,8 @@ Every image is saved under `experiments/<run id>/` with its full parameters in t
 
 The **Lab** tab shares one set of base settings (model, prompt, size, steps, guidance, seed) between its tools. Keep a fixed seed so the tools look at the same image. Progress and the current sampler step are shown under the settings.
 
+**Saving Lab images.** Hover over a Lab image and click **↓ Save**: the file name says what it is (`gradient_taylor_sensitivity_seed1234_cfg7_sd15.png`: tool, map, word or step, seed, CFG, model). Every Lab PNG, saved this way, with right-click or from the gallery run's `maps/` folder, carries the settings of the render it belongs to and which tool and map it is, with a note on how to read it. **Drop it on GRADIENT** later and *Open in <tool>* brings back those settings.
+
 ### Explorer
 
 The Explorer travels through the model one region at a time. Open it from the Lab (*Explore the Lab settings*), from any image (right-click → **Explore…**), or beside the render forms (preview panel → **Explore**, a compact version; *Open in Lab* continues there with the full tools).
@@ -292,7 +303,8 @@ Computes the derivative of the whole image with respect to the guidance scale, �
 - **Finite differences** (any family): renders at w − δ, w and w + δ (δ = 0.5 by default).
 - **Auto** uses the exact JVP where it can. If the JVP fails for a model (some custom checkpoints, offloading setups), it uses finite differences instead and says why under the result; the server log has the details.
 - **Render exact at this CFG** renders the real image and reports how much of the change the prediction captured. The prediction is first-order: good for small Δ, it drifts once the composition starts to change.
-- **Sensitivity map** shows |∂image/∂w| per pixel: where the guidance scale matters.
+- **Sensitivity map** shows |∂image/∂w| per pixel (mean over RGB): where the guidance scale matters. Typically edges and high-contrast detail are brightest (more guidance sharpens and darkens lines), then lit planes (contrast and saturation shift), then fine texture; dark areas stay the same. The colours are stretched between the map's own 1st and 99.5th percentiles, so they compare places within one map, not two maps; the mean in the header is the absolute amount. It holds for small changes of CFG: check with *Render exact at this CFG*.
+- **↓ Save this prediction** saves the slider's preview at the chosen CFG (marked as a prediction, not a render); **↓ Save the signed tangent** saves ∂image/∂w with its sign (128 = no change).
 
 API: `POST /api/v1/lab/taylor-preview` with `{"base_request": {...}, "method": "auto" | "jvp" | "finite_difference", "delta": 0.5}`. The tangent comes back as an 8-bit PNG: value = 128 + 127·t / `tangent_scale`, with t in image units (0–1) per unit of CFG.
 

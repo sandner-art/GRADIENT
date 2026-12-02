@@ -39,7 +39,7 @@ Handles image generation tasks using diffusion models. These endpoints wait for 
     *   **Request Body:** `Text2ImageRequest`
         *   Includes `model_id`, `prompt`, `negative_prompt`, `height`, `width`, `num_inference_steps`, `guidance_scale`, `seed`, `scheduler_id`, `num_outputs`, `custom_sigmas`, `loras`, and optional `modulation` lanes (see the [user guide](user_guide.md#modulation-lanes); lane types `prompt`, `guidance`, `attention_scale`, `lora_weight`, `prompt_injection`).
     *   **Response (Success - 200):** `Text2ImageResponse`
-        *   Contains a list of generated `images` (each with `image_base64`, `seed`, `parameters` and `output_id`, the image's id in the gallery), echoed `request_params`, `performance_ms` and `run_uuid`.
+        *   Contains a list of generated `images` (each with `image_base64`, `seed`, `parameters` and `output_id`, the image's id in the gallery; the PNG carries the same settings as the saved file), echoed `request_params`, `performance_ms` and `run_uuid`.
     *   **Response (Error):** `409` (stopped from the queue), `422` (Validation Error), `500` (Internal Server Error), `507` (Insufficient Memory).
 
 *   **`POST /generate/image-to-image`**
@@ -94,6 +94,7 @@ One worker renders jobs in order; Lab requests run ahead of waiting renders. Job
 
 *   **`GET /history/outputs`**: images, newest first. Filters: `run` (run uuid), `model`, `run_type` (e.g. `text_to_image`, `xyz_grid`, `lab_*`), `q` (words in prompt or notes), `min_rating`, `favorite`, `tag`, `since`/`until` (ISO dates); `sort` (`newest`, `oldest`, `rating`), `offset`, `limit` (≤ 200). Returns `items`, `total` and `next_offset`.
 *   **`GET /history/outputs/{id}`**: one image with its full `parameters`, `file_path` and `exists`. **`PATCH`** changes `rating` (1–5, 0 clears), `favorite`, `notes` and `tags` (replaces your own tags; tags from other sources stay). **`DELETE`** moves the file to `<outputs>/.trash/<run>/` and forgets it.
+*   **`POST /images/read-settings`**: the image file as the request body (PNG, JPEG, WEBP; up to 64 MB). Returns `source` (`gradient`, `a1111`, `comfyui`, `invokeai`, `json` or null), `parameters` (GRADIENT request fields: what could be carried over, models and LoRAs matched to installed ones), `lab` (for Lab images: `tool`, `map`, `item`, `info`, `note`), `warnings` (what wasn't carried over), `fields` (every field of an A1111 settings line), `keys` (metadata fields found), `format`, `width`, `height`. No pixels are decoded for PNGs.
 *   **`POST /history/outputs/bulk`**: `{"ids": [...], "action": "rate" | "favorite" | "add_tags" | "remove_tags" | "delete", "value": ...}`.
 *   **`GET /history/outputs/{id}/image`** (`?download=true` for a download) and **`/thumb?size=256`** (WebP thumbnails, cached in `<outputs>/.thumbs`).
 *   **`GET /history/facets`**: models, run types and tags with counts, plus the totals.
@@ -128,6 +129,8 @@ An experiment groups runs under a question, with notes, a status and a log (`<da
 `GET /history/outputs` and `POST /projects/export` (`filter`) take `experiment` (uuid); `GET /history/facets` adds `experiments` (`uuid`, `name`, `count`).
 
 ### Lab (`/lab`)
+
+Every PNG in a Lab response carries text chunks: `grad_parameters` (the settings of the render it belongs to, plus `lab_tool`, `lab_map` (the response key without `_base64`, nested keys dotted, e.g. `maps.heatmap`), `lab_item` (scalar fields of its list item), `lab_info` (the response's scalar fields) and, where useful, `lab_note`) and the A1111 `parameters` summary. WEBP thumbnails are left as they are.
 
 Research tools; see the [user guide](user_guide.md#lab) for what they measure. All take a `base_request` (a `Text2ImageRequest`) and return base64 PNG images. Each result is also saved to the gallery as a run (`run_type` `lab_taylor`, `lab_attention`, `lab_concept_attention` or `lab_token_ablation`; the run folder holds the image, the maps and `report.json`), and responses include `run_uuid`.
 

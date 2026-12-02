@@ -6,6 +6,7 @@
 	import { cachedLayers, fetchLayers } from '#lib/lab/layers.svelte.js';
 	import { countMatches, laneSteps, parseWordList } from '#lib/lab/math.js';
 	import * as ui from '#lib/lab/ui.js';
+	import LabImage from './LabImage.svelte';
 	import type { AttentionMapRequest, AttentionMapResponse } from '#lib/types.js';
 	import { apiErrorMessage } from '#lib/utils/format.js';
 
@@ -172,15 +173,27 @@
 			</div>
 			<div class="grid grid-cols-2 gap-3">
 				<figure>
-					<img src={ui.png(result.image_base64)} alt="Generated" class="h-auto w-full rounded" />
+					<LabImage
+						b64={result.image_base64}
+						alt="Generated"
+						class="h-auto w-full rounded"
+						file={{ tool: 'attention', map: 'render', seed: result.seed, model: lab.base.model_id }}
+					/>
 					<figcaption class={ui.help}>Image</figcaption>
 				</figure>
 				{#if focus}
 					<figure>
-						<img
-							src={ui.img(show === 'overlay' ? focus.overlay_base64 : focus.heatmap_base64)}
+						<LabImage
+							b64={show === 'overlay' ? focus.overlay_base64 : focus.heatmap_base64}
 							alt="Attention map for {focus.word}"
 							class="h-auto w-full rounded"
+							file={{
+								tool: 'attention',
+								map: show === 'overlay' ? 'attention-overlay' : 'attention',
+								item: focus.word,
+								seed: result.seed,
+								model: lab.base.model_id
+							}}
 						/>
 						<figcaption class={ui.help}>
 							“{focus.word}” · {(focus.attention_share * 100).toFixed(2)}% of attention · tokens

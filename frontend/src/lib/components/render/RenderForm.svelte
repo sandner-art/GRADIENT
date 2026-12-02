@@ -345,6 +345,7 @@
 				<div>
 					<span class={ui.label}>Input image</span>
 					<label
+						data-dropzone
 						class="flex cursor-pointer items-center gap-3 rounded-md border-2 border-dashed p-3 text-sm transition"
 						class:border-indigo-400={dragOver}
 						class:bg-indigo-50={dragOver}

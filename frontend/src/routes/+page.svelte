@@ -14,6 +14,7 @@
 	import ImageViewer from '#lib/components/gallery/ImageViewer.svelte';
 	import LabWorkbench from '#lib/components/lab/LabWorkbench.svelte';
 	import QueuePanel from '#lib/components/queue/QueuePanel.svelte';
+	import DropSettings from '#lib/components/DropSettings.svelte';
 	import ExperimentChip from '#lib/components/ExperimentChip.svelte';
 	import MemoryButton from '#lib/components/MemoryButton.svelte';
 	import StopButton from '#lib/components/StopButton.svelte';
@@ -317,4 +318,5 @@
 
 <ImageViewer />
 <ContextMenu />
+<DropSettings />
 <Toasts />

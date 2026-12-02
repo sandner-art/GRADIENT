@@ -7,6 +7,7 @@
 	import { cachedLayers, fetchLayers } from '#lib/lab/layers.svelte.js';
 	import { laneSteps, parseWordList } from '#lib/lab/math.js';
 	import * as ui from '#lib/lab/ui.js';
+	import LabImage from './LabImage.svelte';
 	import type { ConceptAttentionRequest, ConceptAttentionResponse } from '#lib/types.js';
 	import { apiErrorMessage } from '#lib/utils/format.js';
 
@@ -175,14 +176,20 @@
 
 			<div class="grid grid-cols-2 gap-3">
 				<figure>
-					<img src={ui.png(result.image_base64)} alt="Generated" class="h-auto w-full rounded" />
+					<LabImage
+						b64={result.image_base64}
+						alt="Generated"
+						class="h-auto w-full rounded"
+						file={{ tool: 'concepts', map: 'render', seed: result.seed, model: resultModel }}
+					/>
 					<figcaption class={ui.help}>Image</figcaption>
 				</figure>
 				<figure>
-					<img
-						src={ui.png(result.segmentation_base64)}
+					<LabImage
+						b64={result.segmentation_base64}
 						alt="Segmentation: each patch coloured by its strongest concept"
 						class="h-auto w-full rounded"
+						file={{ tool: 'concepts', map: 'segmentation', seed: result.seed, model: resultModel }}
 					/>
 					<figcaption class={ui.help}>Strongest concept per patch</figcaption>
 				</figure>
@@ -201,10 +208,17 @@
 			<div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
 				{#if focus}
 					<figure>
-						<img
-							src={ui.png(show === 'overlay' ? focus.overlay_base64 : focus.heatmap_base64)}
+						<LabImage
+							b64={show === 'overlay' ? focus.overlay_base64 : focus.heatmap_base64}
 							alt="Concept map for {focus.concept}"
 							class="h-auto w-full rounded"
+							file={{
+								tool: 'concepts',
+								map: show === 'overlay' ? 'concept-overlay' : 'concept',
+								item: focus.concept,
+								seed: result.seed,
+								model: resultModel
+							}}
 						/>
 						<figcaption class={ui.help}>
 							“{focus.concept}” · wins {pct(focus.area)} of the image · mean probability

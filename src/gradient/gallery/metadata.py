@@ -16,6 +16,7 @@ Every image carries two text chunks:
 from __future__ import annotations
 
 import json
+import zlib
 from typing import Any
 
 from PIL.PngImagePlugin import PngInfo
@@ -76,11 +77,111 @@ def a1111_parameters(params: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def settings_texts(params: dict[str, Any]) -> dict[str, str]:
+    """The text chunks every GRADIENT PNG carries (see the module docstring)."""
+    return {
+        "grad_parameters": json.dumps(params, default=str),
+        "parameters": a1111_parameters(params),
+    }
+
+
 def png_info(params: dict[str, Any]) -> PngInfo:
     info = PngInfo()
-    info.add_text("grad_parameters", json.dumps(params, default=str))
-    info.add_text("parameters", a1111_parameters(params))
+    for key, value in settings_texts(params).items():
+        info.add_text(key, value)
     return info
+
+
+# --------------------------------------------------------------------------- PNG text chunks
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_TEXT_CHUNKS = (b"tEXt", b"zTXt", b"iTXt")
+_MAX_TEXT = 8 * 1024 * 1024  # per chunk, decompressed
+
+
+def _chunks(data: bytes):
+    """(type, body, start, end) of each chunk of a PNG; stops at IEND or damage."""
+    pos = len(PNG_SIGNATURE)
+    while pos + 8 <= len(data):
+        length = int.from_bytes(data[pos : pos + 4], "big")
+        kind = data[pos + 4 : pos + 8]
+        end = pos + 12 + length
+        if end > len(data):
+            return
+        yield kind, data[pos + 8 : pos + 8 + length], pos, end
+        if kind == b"IEND":
+            return
+        pos = end
+
+
+def _inflate(raw: bytes) -> bytes:
+    d = zlib.decompressobj()
+    out = d.decompress(raw, _MAX_TEXT)
+    if d.unconsumed_tail:
+        raise ValueError("text chunk too large")
+    return out
+
+
+def _text_of(kind: bytes, body: bytes) -> tuple[str, str] | None:
+    key, sep, rest = body.partition(b"\0")
+    if not sep:
+        return None
+    name = key.decode("latin-1")
+    try:
+        if kind == b"tEXt":
+            return name, rest.decode("latin-1")
+        if kind == b"zTXt":
+            return name, _inflate(rest[1:]).decode("latin-1")
+        # iTXt: compression flag, method, language\0, translated keyword\0, text (UTF-8)
+        compressed = rest[:1] == b"\x01"
+        _lang, _, rest = rest[2:].partition(b"\0")
+        _translated, _, text = rest.partition(b"\0")
+        return name, (_inflate(text) if compressed else text).decode("utf-8", "replace")
+    except (ValueError, zlib.error):
+        return None
+
+
+def png_texts(data: bytes) -> dict[str, str]:
+    """The text chunks of a PNG ({} if it isn't one). Reads no pixels."""
+    if not data.startswith(PNG_SIGNATURE):
+        return {}
+    texts: dict[str, str] = {}
+    for kind, body, _start, _end in _chunks(data):
+        if kind in _TEXT_CHUNKS and (item := _text_of(kind, body)):
+            texts.setdefault(item[0], item[1])
+    return texts
+
+
+def _chunk(kind: bytes, body: bytes) -> bytes:
+    return (
+        len(body).to_bytes(4, "big")
+        + kind
+        + body
+        + (zlib.crc32(kind + body) & 0xFFFFFFFF).to_bytes(4, "big")
+    )
+
+
+def add_png_texts(data: bytes, texts: dict[str, str]) -> bytes:
+    """The PNG with these text chunks (replacing chunks of the same name), pixels untouched.
+    Returns the data unchanged if it isn't a PNG."""
+    if not data.startswith(PNG_SIGNATURE):
+        return data
+    kept, iend = [], None
+    for kind, body, start, end in _chunks(data):
+        if kind == b"IEND":
+            iend = start
+            break
+        if kind in _TEXT_CHUNKS and (item := _text_of(kind, body)) and item[0] in texts:
+            continue
+        kept.append(data[start:end])
+    if iend is None:
+        return data
+    new = []
+    for key, value in texts.items():
+        try:
+            new.append(_chunk(b"tEXt", key.encode("latin-1") + b"\0" + value.encode("latin-1")))
+        except UnicodeEncodeError:  # iTXt, uncompressed, UTF-8
+            new.append(_chunk(b"iTXt", key.encode("latin-1") + b"\0\0\0\0\0" + value.encode()))
+    return PNG_SIGNATURE + b"".join(kept) + b"".join(new) + data[iend:]
 
 
 def output_fields(params: dict[str, Any]) -> dict[str, Any]:

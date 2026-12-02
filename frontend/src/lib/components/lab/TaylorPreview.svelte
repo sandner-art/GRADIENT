@@ -7,12 +7,17 @@
 	import { baseProblem, baseRequest, lab, runLabJob } from '#lib/lab/labState.svelte.js';
 	import { composeTaylor, meanAbsDiff } from '#lib/lab/math.js';
 	import * as ui from '#lib/lab/ui.js';
+	import LabImage from './LabImage.svelte';
+	import { canvasPng, downloadBase64, downloadBlob, labFileName } from '#lib/labFiles.js';
+	import { notify } from '#lib/stores/ui.svelte.js';
 	import type { TaylorRequest, TaylorResponse, Text2ImageResponse } from '#lib/types.js';
 	import { apiErrorMessage } from '#lib/utils/format.js';
 
 	let method = $state<'auto' | 'jvp' | 'finite_difference'>('auto');
 	let fdDelta = $state(0.5);
 	let result = $state<TaylorResponse | null>(null);
+	/** the settings the result was computed with (names and settings of downloads) */
+	let sent = $state<TaylorRequest['base_request'] | null>(null);
 	let error = $state<string | null>(null);
 	let delta = $state(0);
 	let view = $state<'preview' | 'magnitude'>('preview');
@@ -47,6 +52,7 @@
 					decodePixels(ui.png(r.tangent_png_base64))
 				]);
 				result = r;
+				sent = body.base_request;
 				delta = 0;
 				exact = null;
 				view = 'preview';
@@ -70,6 +76,39 @@
 		canvas.height = basePx.height;
 		canvas.getContext('2d')?.putImageData(new ImageData(px, basePx.width, basePx.height), 0, 0);
 	});
+
+	const fileParts = (map: string, cfg: number | null) => ({
+		tool: 'taylor',
+		map,
+		seed: result?.seed,
+		cfg,
+		model: sent?.model_id
+	});
+
+	/** The slider's prediction as a PNG with its settings (CFG = w + Δ) and what it is. */
+	async function downloadPrediction() {
+		if (!canvas || !result || !sent) return;
+		const cfg = +(result.guidance_scale + delta).toFixed(2);
+		try {
+			const blob = await canvasPng(canvas, {
+				...sent,
+				seed: result.seed,
+				guidance_scale: cfg,
+				lab_tool: 'taylor',
+				lab_map: 'prediction',
+				lab_info: {
+					computed_at: result.guidance_scale,
+					delta: +delta.toFixed(2),
+					method: result.method
+				},
+				lab_note:
+					'First-order Taylor prediction of the render at this CFG (base + Δ · ∂image/∂CFG), not a render.'
+			});
+			downloadBlob(blob, labFileName(fileParts('prediction', cfg)));
+		} catch (e) {
+			notify(apiErrorMessage(e), 'error');
+		}
+	}
 
 	async function renderExact() {
 		if (!result) return;
@@ -172,6 +211,12 @@
 					bind:this={canvas}
 					class="mx-auto block h-auto max-h-[70vh] w-full max-w-full rounded object-contain"
 				></canvas>
+				<button
+					type="button"
+					class="mt-1 text-xs text-indigo-600 hover:underline dark:text-indigo-400"
+					onclick={downloadPrediction}
+					>↓ Save this prediction (CFG {(result.guidance_scale + delta).toFixed(2)})</button
+				>
 				<div class="mt-4">
 					<label for="taylor_delta" class={ui.label}>
 						CFG {(result.guidance_scale + delta).toFixed(2)}
@@ -213,12 +258,26 @@
 					</div>
 				</div>
 			{:else}
-				<img
-					src={ui.png(result.magnitude_heatmap_base64)}
+				<LabImage
+					b64={result.magnitude_heatmap_base64}
 					alt="Per-pixel sensitivity to the guidance scale"
 					class="mx-auto block h-auto w-full rounded"
+					file={fileParts('sensitivity', result.guidance_scale)}
 				/>
-				<p class={ui.help}>Bright regions change most when the guidance scale changes.</p>
+				<p class={ui.help}>
+					Bright regions change most when the guidance scale changes. Colours are relative to this
+					map; the mean above is the absolute amount.
+					<button
+						type="button"
+						class="text-indigo-600 hover:underline dark:text-indigo-400"
+						title="∂image/∂CFG with its sign, stored as 128 + 127 · tangent / scale"
+						onclick={() =>
+							downloadBase64(
+								result!.tangent_png_base64,
+								labFileName(fileParts('tangent-signed', result!.guidance_scale))
+							)}>↓ Save the signed tangent</button
+					>
+				</p>
 			{/if}
 		</div>
 
@@ -229,7 +288,12 @@
 				</h3>
 				<div class="grid grid-cols-2 gap-3">
 					<figure>
-						<img src={ui.png(exact.image)} alt="Real render" class="h-auto w-full rounded" />
+						<LabImage
+							b64={exact.image}
+							alt="Real render"
+							class="h-auto w-full rounded"
+							file={fileParts('render', result.guidance_scale + exact.delta)}
+						/>
 						<figcaption class={ui.help}>Real render</figcaption>
 					</figure>
 					<div class="text-sm">

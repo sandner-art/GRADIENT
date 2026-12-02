@@ -20,6 +20,7 @@ from . import websocket as websocket_endpoints
 from .endpoints import experiments as experiments_endpoints
 from .endpoints import generate as generate_endpoints
 from .endpoints import history as history_endpoints
+from .endpoints import image_settings as image_settings_endpoints
 from .endpoints import lab as lab_endpoints
 from .endpoints import llm as llm_endpoints
 from .endpoints import models as models_endpoints
@@ -97,6 +98,7 @@ app.include_router(sweeps_endpoints.router, prefix="/api/v1", tags=["Test sweeps
 app.include_router(styles_endpoints.router, prefix="/api/v1", tags=["Styles"])
 app.include_router(pbr_endpoints.router, prefix="/api/v1", tags=["PBR maps"])
 app.include_router(experiments_endpoints.router, prefix="/api/v1", tags=["Experiments"])
+app.include_router(image_settings_endpoints.router, prefix="/api/v1", tags=["Gallery"])
 app.include_router(websocket_endpoints.router, tags=["WebSocket"])
 
 

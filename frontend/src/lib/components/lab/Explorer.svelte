@@ -23,6 +23,8 @@
 	} from '#lib/lab/explore.svelte.js';
 	import { baseProblem, baseRequest, lab } from '#lib/lab/labState.svelte.js';
 	import * as ui from '#lib/lab/ui.js';
+	import LabImage from './LabImage.svelte';
+	import { downloadBase64, labFileName } from '#lib/labFiles.js';
 	import { goTo, notify, useAsInitImage } from '#lib/stores/ui.svelte.js';
 	import type { ExploreBranch, ExploreBranchSpec, LocalModel } from '#lib/types.js';
 	import { apiErrorMessage } from '#lib/utils/format.js';
@@ -415,10 +417,17 @@
 					</div>
 					<details>
 						<summary class="cursor-pointer text-xs text-gray-500">Branches per step</summary>
-						<img
-							src={ui.png(explore.map.image_base64)}
+						<LabImage
+							b64={explore.map.image_base64}
 							alt="One row per step: the branches"
-							class="mt-2 max-w-full rounded"
+							wrap="mt-2 inline-block max-w-full"
+							class="max-w-full rounded"
+							file={{
+								tool: 'explore',
+								map: 'branches-per-step',
+								seed: start?.seed,
+								model: lab.base.model_id
+							}}
 						/>
 					</details>
 				{/if}
@@ -671,6 +680,22 @@
 										type="button"
 										class="text-indigo-600 hover:underline dark:text-indigo-400"
 										onclick={() => useAsInput(b)}>Use as input</button
+									>
+									<button
+										type="button"
+										class="text-indigo-600 hover:underline dark:text-indigo-400"
+										title="Save this branch (PNG with its settings)"
+										onclick={() =>
+											downloadBase64(
+												b.image_base64,
+												labFileName({
+													tool: 'explore',
+													map: 'branch',
+													item: b.label,
+													seed: start?.seed,
+													model: lab.base.model_id
+												})
+											)}>↓ Save</button
 									>
 								</div>
 							</div>

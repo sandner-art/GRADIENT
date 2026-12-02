@@ -111,9 +111,10 @@ def compatible_schedulers(entry: LoadedPipeline) -> list[str]:
     return sorted(n for n in names if isinstance(n, str) and hasattr(diffusers, n))
 
 
-def _encode_png(img: Image.Image) -> str:
+def _encode_png(img: Image.Image, params: dict | None = None) -> str:
+    """Base64 PNG; with `params`, carrying the same settings as the saved file."""
     buf = BytesIO()
-    img.save(buf, format="PNG")
+    img.save(buf, format="PNG", pnginfo=png_info(params) if params else None)
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
@@ -539,7 +540,7 @@ async def _run(
             await update_run_status(db_run_id, "completed", end_time=time.time())
     images = [
         ImageResult(
-            image_base64=_encode_png(img),
+            image_base64=_encode_png(img, p),
             seed=p["seed"],
             parameters=p,
             output_id=out_id,

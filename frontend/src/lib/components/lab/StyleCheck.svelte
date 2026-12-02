@@ -5,7 +5,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { get, post } from '#lib/apiClient.js';
-	import { baseProblem, baseRequest, runLabJob } from '#lib/lab/labState.svelte.js';
+	import { baseProblem, baseRequest, lab, runLabJob } from '#lib/lab/labState.svelte.js';
 	import {
 		axisMax,
 		labelOf,
@@ -17,6 +17,7 @@
 		type StyleCheckRow
 	} from '#lib/lab/styleCheck.js';
 	import * as ui from '#lib/lab/ui.js';
+	import LabImage from './LabImage.svelte';
 	import {
 		POSITIONS,
 		groupStyles,
@@ -134,7 +135,6 @@
 	});
 	const fmt = (v: number | null | undefined, d = 2) =>
 		v === null || v === undefined ? '—' : v.toFixed(d);
-	const png = (b64: string) => `data:image/png;base64,${b64}`;
 </script>
 
 <div class="space-y-4">
@@ -412,20 +412,33 @@
 					>
 						{#each result.baseline as index (index)}
 							<figure>
-								<img
-									src={png(result.cells[index].image_base64)}
+								<LabImage
+									b64={result.cells[index].image_base64}
 									alt="No style, seed {result.cells[index].seed}"
 									class="w-full rounded"
+									file={{
+										tool: 'style',
+										map: 'no-style',
+										seed: result.cells[index].seed,
+										model: lab.base.model_id
+									}}
 								/>
 								<figcaption class={ui.help}>no style · seed {result.cells[index].seed}</figcaption>
 							</figure>
 						{/each}
 						{#each selected.cells as index (index)}
 							<figure>
-								<img
-									src={png(result.cells[index].image_base64)}
+								<LabImage
+									b64={result.cells[index].image_base64}
 									alt="{selected.style}, seed {result.cells[index].seed}"
 									class="w-full rounded"
+									file={{
+										tool: 'style',
+										map: 'style',
+										item: selected.style,
+										seed: result.cells[index].seed,
+										model: lab.base.model_id
+									}}
 								/>
 								<figcaption class={ui.help}>
 									{selected.style} · seed {result.cells[index].seed}
@@ -440,10 +453,12 @@
 				<summary class="cursor-pointer text-sm text-indigo-600 dark:text-indigo-400"
 					>Contact sheet (saved in the gallery with every image)</summary
 				>
-				<img
-					src={png(result.image_base64)}
+				<LabImage
+					b64={result.image_base64}
 					alt="All variants by seed"
-					class="mt-2 max-w-full rounded"
+					wrap="mt-2 inline-block max-w-full"
+					class="max-w-full rounded"
+					file={{ tool: 'style', map: 'contact-sheet', model: lab.base.model_id }}
 				/>
 			</details>
 		</div>
