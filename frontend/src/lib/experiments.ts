@@ -42,9 +42,17 @@ export interface ExperimentLogEntry {
 	[key: string]: unknown;
 }
 
+export interface ExperimentFile {
+	name: string;
+	size: number;
+	modified: string | null;
+}
+
 export interface ExperimentDetail extends ExperimentInfo {
 	run_list: ExperimentRunInfo[];
 	log: ExperimentLogEntry[];
+	/** files kept with it (scripts' reports, tables, pictures) */
+	files: ExperimentFile[];
 }
 
 export const listExperiments = () =>
@@ -161,6 +169,21 @@ export function describeEntry(e: ExperimentLogEntry): string {
 		}
 		case 'forgotten':
 			return 'Deleted (runs and images kept)';
+		case 'message':
+			return String(e.message ?? '');
+		case 'file_added':
+			return `Saved ${String(e.file ?? '')}`;
+		case 'script_started':
+			return `Script ${String(e.script ?? '').replace(/^\w+\./, '')} started`;
+		case 'script_finished': {
+			const how = e.stopped
+				? 'stopped'
+				: e.returncode === 0
+					? 'finished'
+					: `failed (exit ${e.returncode})`;
+			const secs = num(e.seconds);
+			return `Script ${String(e.script ?? '').replace(/^\w+\./, '')} ${how}${secs !== null ? ` · ${fmtSeconds(secs)}` : ''}`;
+		}
 		default:
 			return e.event;
 	}

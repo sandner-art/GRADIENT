@@ -17,6 +17,7 @@ from gradient.ai.lab.attention import attention_maps
 from gradient.ai.lab.concept_attention import concept_attention_maps, concept_support
 from gradient.ai.lab.embed import decode_image, embed
 from gradient.ai.lab.explorer import explore_branches, explore_map, explore_start, explore_tokens
+from gradient.ai.lab.maps import guidance_map, sensitivity_sweep, variance_map
 from gradient.ai.lab.models import (
     AblationRequest,
     AblationResponse,
@@ -34,12 +35,18 @@ from gradient.ai.lab.models import (
     ExploreStartResponse,
     ExploreTokensRequest,
     ExploreTokensResponse,
+    GuidanceMapRequest,
+    GuidanceMapResponse,
     QuantReportRequest,
     QuantReportResponse,
+    SensitivityRequest,
+    SensitivityResponse,
     StyleCheckRequest,
     StyleCheckResponse,
     TaylorRequest,
     TaylorResponse,
+    VarianceRequest,
+    VarianceResponse,
 )
 from gradient.ai.lab.probes import attention_layers
 from gradient.ai.lab.quant_report import quantization_report
@@ -67,6 +74,9 @@ EXPLORE_TOKENS = register_lab_kind(
     "explore_tokens", explore_tokens, ExploreTokensRequest, save=False
 )
 EXPLORE_BRANCHES = register_lab_kind("explore_branches", explore_branches, ExploreBranchesRequest)
+SENSITIVITY = register_lab_kind("sensitivity", sensitivity_sweep, SensitivityRequest)
+VARIANCE = register_lab_kind("variance_map", variance_map, VarianceRequest)
+GUIDANCE_MAP = register_lab_kind("guidance_map", guidance_map, GuidanceMapRequest)
 
 
 @router.post(
@@ -246,3 +256,40 @@ async def handle_layers(model_id: str = Query(...)):
         # ConceptAttention: number of double-stream blocks (0 = use cross-attention maps instead)
         "concept_blocks": support[1] if support else 0,
     }
+
+
+# --------------------------------------------------------------------------- analysis maps
+@router.post(
+    "/lab/sensitivity",
+    response_model=SensitivityResponse,
+    summary="Sweep CFG, steps, a LoRA's or a word's weight: change per unit, maps, jumps",
+)
+async def handle_sensitivity(request: SensitivityRequest = Body(...)):
+    try:
+        return await _run_lab(SENSITIVITY, request, priority=0)  # several renders
+    except Exception as e:
+        raise to_http_error(e, "sensitivity sweep") from e
+
+
+@router.post(
+    "/lab/variance-map",
+    response_model=VarianceResponse,
+    summary="Seed variance (from step 0) or uncertainty (from a later step): per-pixel spread",
+)
+async def handle_variance_map(request: VarianceRequest = Body(...)):
+    try:
+        return await _run_lab(VARIANCE, request, priority=0)
+    except Exception as e:
+        raise to_http_error(e, "variance map") from e
+
+
+@router.post(
+    "/lab/guidance-map",
+    response_model=GuidanceMapResponse,
+    summary="Where and when the prompt pushes: conditional − unconditional per step",
+)
+async def handle_guidance_map(request: GuidanceMapRequest = Body(...)):
+    try:
+        return await _run_lab(GUIDANCE_MAP, request)
+    except Exception as e:
+        raise to_http_error(e, "guidance map") from e

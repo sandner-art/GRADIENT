@@ -20,7 +20,14 @@ export interface LabBase {
 }
 
 export type LabTool =
-	'explore' | 'taylor' | 'modulation' | 'attention' | 'ablation' | 'quantization' | 'style';
+	| 'explore'
+	| 'maps'
+	| 'taylor'
+	| 'modulation'
+	| 'attention'
+	| 'ablation'
+	| 'quantization'
+	| 'style';
 
 export const lab = $state<{
 	base: LabBase;

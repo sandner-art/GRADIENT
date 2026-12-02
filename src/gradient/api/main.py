@@ -28,6 +28,7 @@ from .endpoints import pbr as pbr_endpoints
 from .endpoints import presets as presets_endpoints
 from .endpoints import projects as projects_endpoints
 from .endpoints import queue as queue_endpoints
+from .endpoints import scripts as scripts_endpoints
 from .endpoints import status as status_endpoints
 from .endpoints import styles as styles_endpoints
 from .endpoints import sweeps as sweeps_endpoints
@@ -68,6 +69,9 @@ async def lifespan(app: FastAPI):
         )
     yield
     logger.info("GRADIENT API shutting down")
+    from gradient.experiments import scripts as experiment_scripts
+
+    experiment_scripts.stop_all()  # running experiment scripts end with the app
     await job_queue.stop()
     from gradient.model_manager.downloader import download_manager
 
@@ -99,6 +103,20 @@ app.include_router(styles_endpoints.router, prefix="/api/v1", tags=["Styles"])
 app.include_router(pbr_endpoints.router, prefix="/api/v1", tags=["PBR maps"])
 app.include_router(experiments_endpoints.router, prefix="/api/v1", tags=["Experiments"])
 app.include_router(image_settings_endpoints.router, prefix="/api/v1", tags=["Gallery"])
+app.include_router(scripts_endpoints.router, prefix="/api/v1", tags=["Experiments"])
+
+
+@app.middleware("http")
+async def experiment_header(request, call_next):
+    """X-Gradient-Experiment: the jobs this request queues belong to that experiment."""
+    exp = request.headers.get("x-gradient-experiment")
+    token = experiments.request_experiment.set(exp or None)
+    try:
+        return await call_next(request)
+    finally:
+        experiments.request_experiment.reset(token)
+
+
 app.include_router(websocket_endpoints.router, tags=["WebSocket"])
 
 

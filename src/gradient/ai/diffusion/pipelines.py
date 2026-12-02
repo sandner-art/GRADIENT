@@ -17,8 +17,10 @@ import base64
 import datetime
 import inspect
 import logging
+import sys
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Any
@@ -109,6 +111,45 @@ def compatible_schedulers(entry: LoadedPipeline) -> list[str]:
     cls = getattr(diffusers, name, None)
     names = {name} | set(getattr(cls, "_compatibles", []) or [])
     return sorted(n for n in names if isinstance(n, str) and hasattr(diffusers, n))
+
+
+@contextmanager
+def linked_noise(pipe, factor: int, report: dict[str, Any]):
+    """While the pipeline runs: its first noise draw (the starting latents) is made at
+    `factor`× the size with the same generator, then averaged down by `factor` and multiplied
+    by it (unit variance again). So it is the low-frequency part of exactly the noise the
+    `factor`× bigger render of the same seed starts from. Pipelines that don't draw through
+    diffusers' randn_tensor are left alone (report: linked_noise_applied False)."""
+    module = sys.modules.get(type(pipe).__module__)
+    original = getattr(module, "randn_tensor", None)
+    if original is None:
+        report["linked_noise_applied"] = False
+        yield
+        return
+    state = {"done": False}
+
+    def patched(shape, generator=None, device=None, dtype=None, layout=None):
+        shape = tuple(shape)
+        if state["done"] or len(shape) not in (4, 5):
+            return original(shape, generator=generator, device=device, dtype=dtype, layout=layout)
+        state["done"] = True
+        h, w = shape[-2], shape[-1]
+        big = original(
+            (*shape[:-2], h * factor, w * factor),
+            generator=generator,
+            device=device,
+            dtype=dtype,
+            layout=layout,
+        )
+        pooled = big.float().reshape(*shape[:-2], h, factor, w, factor).mean(dim=(-3, -1))
+        return (pooled * factor).to(big.dtype)
+
+    module.randn_tensor = patched
+    try:
+        yield
+    finally:
+        module.randn_tensor = original
+        report["linked_noise_applied"] = state["done"]
 
 
 def _encode_png(img: Image.Image, params: dict | None = None) -> str:
@@ -414,7 +455,13 @@ def generate_images(
                 wanted = {"latents"} | {k for probe in all_probes for k in probe.tensor_inputs}
                 kwargs["callback_on_step_end_tensor_inputs"] = sorted(wanted & allowed)
             check_cancelled()
-            output = pipe(**kwargs)
+            factor = request.linked_noise or 1
+            if factor > 1 and task == "text2image":
+                params["linked_noise_full_size"] = [request.width * factor, request.height * factor]
+                with linked_noise(pipe, factor, params):
+                    output = pipe(**kwargs)
+            else:
+                output = pipe(**kwargs)
     except BaseException:
         # an interrupted call skips the pipeline's own offload hooks; free VRAM now
         free = getattr(pipe, "maybe_free_model_hooks", None)

@@ -5,6 +5,7 @@
 	import Explorer from './Explorer.svelte';
 	import LabBaseSettings from './LabBaseSettings.svelte';
 	import LabProgress from './LabProgress.svelte';
+	import MapsTool from './MapsTool.svelte';
 	import ModulationLanes from './ModulationLanes.svelte';
 	import QuantReport from './QuantReport.svelte';
 	import StyleCheck from './StyleCheck.svelte';
@@ -14,6 +15,11 @@
 
 	const tools: { id: LabTool; label: string; hint: string }[] = [
 		{ id: 'explore', label: 'Explorer', hint: 'Travel through the model, region by region' },
+		{
+			id: 'maps',
+			label: 'Maps',
+			hint: 'Formation, sensitivity sweeps, seed variance, guidance'
+		},
 		{ id: 'taylor', label: 'Taylor preview', hint: 'Preview other CFG values instantly' },
 		{ id: 'modulation', label: 'Modulation lanes', hint: 'Change things for part of the run' },
 		{
@@ -60,6 +66,7 @@
 
 		<!-- Keep every tool mounted so results survive switching between them. -->
 		<div hidden={lab.tool !== 'explore'}><Explorer /></div>
+		<div hidden={lab.tool !== 'maps'}><MapsTool /></div>
 		<div hidden={lab.tool !== 'taylor'}><TaylorPreview /></div>
 		<div hidden={lab.tool !== 'modulation'}><ModulationLanes /></div>
 		<div hidden={lab.tool !== 'attention'}><AttentionTool /></div>

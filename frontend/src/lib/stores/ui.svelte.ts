@@ -121,7 +121,8 @@ const COPY_KEYS = [
 	'styles',
 	'style_position',
 	'style_start',
-	'tiling'
+	'tiling',
+	'linked_noise'
 ] as const;
 
 /** Settings of a generation, ready for a form store (seed optional). */

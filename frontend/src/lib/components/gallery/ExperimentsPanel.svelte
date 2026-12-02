@@ -25,6 +25,9 @@
 	import { experiments, refreshExperiments } from '#lib/stores/experiment.svelte.js';
 	import { notify } from '#lib/stores/ui.svelte.js';
 	import { apiErrorMessage } from '#lib/utils/format.js';
+	import { fileUrl } from '#lib/scripts.js';
+	import ScriptRunner from './ScriptRunner.svelte';
+	import ScriptRuns from './ScriptRuns.svelte';
 
 	interface Props {
 		/** show an experiment's images (or one run's) in the gallery */
@@ -44,6 +47,36 @@
 	let confirmForget = $state<string | null>(null);
 	let showDone = $state(false);
 	let fileInput = $state<HTMLInputElement | null>(null);
+	let scriptVersion = $state(0);
+	let viewing = $state<{ name: string; text: string } | null>(null);
+
+	async function view(uuid: string, name: string) {
+		if (viewing?.name === name) {
+			viewing = null;
+			return;
+		}
+		try {
+			const r = await fetch(fileUrl(uuid, name));
+			viewing = { name, text: (await r.text()).slice(0, 100_000) };
+		} catch (e) {
+			notify(apiErrorMessage(e), 'error');
+		}
+	}
+	const isText = (name: string) => /\.(md|txt|csv|json|log)$/i.test(name);
+	const isImage = (name: string) => /\.(png|jpe?g|webp)$/i.test(name);
+	const size = (n: number) =>
+		n < 1024
+			? `${n} B`
+			: n < 1048576
+				? `${(n / 1024).toFixed(0)} KB`
+				: `${(n / 1048576).toFixed(1)} MB`;
+
+	async function scriptStarted(uuid: string) {
+		await load();
+		open = uuid;
+		await loadDetail(uuid);
+		scriptVersion++;
+	}
 
 	async function load() {
 		try {
@@ -241,6 +274,17 @@
 		</div>
 	</div>
 
+	<details class={ui.card}>
+		<summary class="cursor-pointer text-sm font-medium">Run a script…</summary>
+		<p class="{ui.help} mt-1">
+			Scripted experiments: a script renders, measures and writes its report into an experiment (a
+			new one, named after the script).
+		</p>
+		<div class="mt-3">
+			<ScriptRunner experiment={null} onstarted={(r) => scriptStarted(r.experiment)} />
+		</div>
+	</details>
+
 	{#if error}<div class={ui.errorBox} role="alert">{error}</div>{/if}
 	{#if experiments.loaded && !shown.length}
 		<p class="{ui.card} {ui.muted}">
@@ -425,6 +469,69 @@
 								{/each}
 							</ul>
 						</div>
+
+						{#if detail.files.length}
+							<div>
+								<h4 class="mb-1 text-sm font-medium">Files</h4>
+								<ul class="space-y-1 text-xs">
+									{#each detail.files as f (f.name)}
+										<li class="flex flex-wrap items-center gap-x-3">
+											<button
+												type="button"
+												class="font-mono text-indigo-600 hover:underline dark:text-indigo-400"
+												title="Download {f.name}"
+												onclick={() => {
+													const a = document.createElement('a');
+													a.href = fileUrl(e.uuid, f.name);
+													a.download = f.name;
+													a.click();
+												}}>{f.name}</button
+											>
+											<span class="text-gray-500">{size(f.size)}</span>
+											{#if isText(f.name)}
+												<button
+													type="button"
+													class="text-gray-600 hover:underline dark:text-gray-300"
+													onclick={() => view(e.uuid, f.name)}
+													>{viewing?.name === f.name ? 'hide' : 'view'}</button
+												>
+											{/if}
+										</li>
+										{#if isImage(f.name)}
+											<li>
+												<img
+													src={fileUrl(e.uuid, f.name)}
+													alt={f.name}
+													class="max-h-72 max-w-full rounded border border-gray-200 dark:border-gray-700"
+												/>
+											</li>
+										{/if}
+										{#if viewing?.name === f.name}
+											<li>
+												<pre
+													class="max-h-96 overflow-auto rounded bg-gray-50 p-2 font-mono text-[11px] whitespace-pre-wrap dark:bg-gray-900">{viewing.text}</pre>
+											</li>
+										{/if}
+									{/each}
+								</ul>
+							</div>
+						{/if}
+
+						<ScriptRuns
+							experiment={e.uuid}
+							version={scriptVersion}
+							onfinished={() => {
+								load(); // run and image counts on the cards
+								loadDetail(e.uuid, false);
+								onchange?.();
+							}}
+						/>
+						<details>
+							<summary class="cursor-pointer text-sm font-medium">Run a script here</summary>
+							<div class="mt-2">
+								<ScriptRunner experiment={e.uuid} onstarted={() => scriptVersion++} />
+							</div>
+						</details>
 
 						<details>
 							<summary class="cursor-pointer text-sm font-medium"

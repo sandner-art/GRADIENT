@@ -60,7 +60,7 @@ from .concept_attention import (
     parse_blocks,
 )
 from .features import distances, load_feature_model
-from .imaging import overlay, thumbnail_b64, to_b64
+from .imaging import colorize, overlay, thumbnail_b64, to_b64
 from .models import (
     ExploreBase,
     ExploreBranch,
@@ -637,6 +637,31 @@ def still_changing(t: Trajectory, steps: list[int]) -> dict[int, np.ndarray] | N
     }
 
 
+SETTLE_THRESHOLD = 0.1  # of the first estimate's 99th-percentile difference from the final image
+
+
+def settle_times(t: Trajectory, pipe, projection, req: Text2ImageRequest):
+    """Per place (latent pixel): the step from which the predicted final image no longer changes
+    there (differs from the final image by less than SETTLE_THRESHOLD of the first estimate's
+    typical difference). Returns (steps array, share settled after each step 0..n) or None."""
+    n = t.steps
+    if n < 3:
+        return None
+    final = _rgb(pipe, projection, t.latents[-1], req)
+    d = np.stack(
+        [
+            np.abs(_rgb(pipe, projection, x0_estimate(t, k), req) - final).mean(-1)
+            for k in range(1, n)
+        ]
+    )  # index i = the estimate entering step i + 1
+    tau = SETTLE_THRESHOLD * (float(np.percentile(d[0], 99)) or 1e-6)
+    above = d > tau
+    last = (above.shape[0] - 1) - np.argmax(above[::-1], axis=0)  # last estimate still off
+    settle = np.where(above.any(axis=0), last + 2, 1).astype(np.float32)
+    settled = [float((settle <= k).mean()) for k in range(n + 1)]
+    return settle, settled
+
+
 def _interpolate_step(steps: list[int], values: list[float], target: float) -> float | None:
     pairs = list(zip(steps, values, strict=True))
     for (s0, v0), (s1, v1) in zip(pairs, pairs[1:], strict=False):
@@ -703,6 +728,21 @@ def explore_start(request: ExploreStartRequest) -> ExploreStartResponse:
                     still_changing=float(maps[k].mean()) / mean0,
                 )
             )
+    settle = {}
+    if maps is not None:
+        times = settle_times(t, pipe, projection, req)
+        if times is not None:
+            steps_at, settled = times
+            share = np.clip(steps_at / n, 0, 1)  # on the run's own scale: comparable between runs
+            heat = colorize(share, already_normalized=True).resize(
+                t.image.size, Image.Resampling.BILINEAR
+            )
+            settle = {
+                "settle_map_base64": to_b64(heat),
+                "settle_overlay_base64": to_b64(overlay(t.image, share, absolute=True)),
+                "settled": settled,
+                "settle_median": float(next(k for k, v in enumerate(settled) if v >= 0.5)),
+            }
     return ExploreStartResponse(
         image_base64=to_b64(t.image),
         seed=req.seed,
@@ -712,6 +752,7 @@ def explore_start(request: ExploreStartRequest) -> ExploreStartResponse:
         frames=frames,
         note=note,
         performance_ms=(time.time() - started) * 1000,
+        **settle,
     )
 
 

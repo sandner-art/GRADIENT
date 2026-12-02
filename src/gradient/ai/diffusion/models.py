@@ -139,6 +139,15 @@ class DiffusionTaskBase(BaseModel):
         ),
     )
     seed: int | None = None
+    linked_noise: int | None = Field(
+        default=None,
+        ge=1,
+        le=16,
+        description="Draw the starting noise as for a render this many times wider and taller "
+        "(same seed) and average it down by that factor: this render then shares the coarse "
+        "noise of the bigger one (e.g. 4 at 256 px ↔ the 1024 px render of the seed). "
+        "Text-to-image; width and height should be multiples of 16.",
+    )
     vae_id: str | None = Field(
         default=None, description="Optional VAE override (name in the vae folder or Hub id)"
     )

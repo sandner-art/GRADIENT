@@ -71,6 +71,33 @@ NOTES: dict[tuple[str, str], str] = {
     ("explore_map", "points.heatmap"): "Where the branches started at this step differed.",
     ("explore_tokens", "words.overlay"): "Where this word acts in the region, over the image.",
     ("style_check", "image"): "Contact sheet: the unstyled row, then each style.",
+    ("explore_start", "settle_map"): (
+        "Settle-time map: the step after which each place stops changing, as a share of the run "
+        "(dark = settled early, bright = late). Absolute scale: comparable between runs."
+    ),
+    ("explore_start", "settle_overlay"): "The settle-time map over the image.",
+    ("sensitivity", "renders.image"): "One render of the sweep (its value in lab_item).",
+    ("sensitivity", "pairs.map"): (
+        "Where the image changed between two values of the sweep, per unit of the parameter "
+        "(low and high in lab_item). One colour scale for the whole sweep, so maps compare."
+    ),
+    ("variance_map", "points.map"): (
+        "Per-pixel standard deviation across renders branched with new noise from this step "
+        "(step 0: new seeds). Bright = left to chance, dark = fixed. One scale for all steps."
+    ),
+    ("variance_map", "points.overlay"): "The spread map over the image.",
+    ("variance_map", "points.feature_map"): "Where the content differs (DINO patches).",
+    ("variance_map", "points.mean_image"): "The average of the image and its branches.",
+    ("guidance_map", "map"): (
+        "Total push of classifier-free guidance on the predicted image over the run: "
+        "Σ σ·w·|conditional − unconditional|. Bright = where the prompt pulls the image away "
+        f"from the unconditional one. {_RELATIVE}"
+    ),
+    ("guidance_map", "overlay"): "The guidance map over the image.",
+    ("guidance_map", "phases.map"): (
+        "Mean |conditional − unconditional| in this phase of the run (early, middle, late); "
+        "one scale for the three phases."
+    ),
 }
 
 _ITEM_KEYS_SKIP = {"parameters"}

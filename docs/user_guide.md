@@ -56,6 +56,45 @@ In Gallery → *Experiments*, **Details** shows:
 
 A typical comparison: start *FLUX.3 Q5 vs full*, render your test prompts with fixed seeds at *Precision: auto*, then again with the Q5 GGUF and the Q8 GGUF (or one XYZ grid with a *quantization* axis), and open *Show images*: the same seeds side by side, with the timings in *Details*.
 
+### Scripted experiments
+
+A script is a Python file that drives GRADIENT through its API inside an experiment: it renders, measures and saves its report (Markdown, CSV, pictures) into the experiment's files. Gallery → *Experiments* → **Run a script…** lists the scripts with a form for their parameters; **Run in a new experiment** starts one (named after the script), *Run a script here* (in an experiment's details) runs it there. A script runs as a separate process: its output and status show under *Script runs* (with **Stop**), its files under *Files* (*view* shows reports and tables), and the experiment's log gets its start, end and messages. The experiment's export carries the files.
+
+**Linked small renders** (built in) tests whether small renders can preview seeds. For each prompt and seed it renders the full image, then small ones at 1/2, 1/4, 1/8… of the size with *linked noise* (the full render's starting noise, averaged down) and, as a control, ordinary small renders of the same seed. A small render *finds its seed* when its own full render is the most similar of the prompt's full renders (brightness layout, colour layout, and DINO when a vision model is installed); chance is 1 / seeds. Set *Full size* to the model's own size (512 for SD 1.5, 1024 for SDXL and FLUX); renders: prompts × seeds × (1 + 2 × factors).
+
+**Your own scripts** go in the folder shown under the script list (`<data>/scripts/`). They run with your user's rights, like any Python program: only put scripts you trust there. A minimal one:
+
+```python
+"""CFG ladder: one seed at several CFG values
+
+Renders the prompt at each CFG and saves a strip."""
+
+PARAMETERS = {
+    "model": {"type": "model", "required": True},
+    "prompt": {"type": "text", "default": "a lighthouse at dusk"},
+    "values": {"type": "floats", "default": [3, 5, 7, 9]},
+}
+
+
+def run(ctx, model, prompt, values):
+    from PIL import Image
+
+    images = []
+    for i, cfg in enumerate(values):
+        r = ctx.render(model_id=model, prompt=prompt, seed=1, guidance_scale=cfg)
+        images.append(r["image"])
+        ctx.progress(i + 1, len(values), f"CFG {cfg}")
+    strip = Image.new("RGB", (sum(im.width for im in images), images[0].height))
+    x = 0
+    for im in images:
+        strip.paste(im, (x, 0))
+        x += im.width
+    ctx.save("strip.png", strip)
+    ctx.log("Saved the strip")
+```
+
+Parameter types: `text`, `lines`, `int`, `float`, `bool`, `ints`, `floats`, `choice` (with `options`), `model`, `lora`; with `label`, `default`, `help`, `min`, `max`, `required`. `ctx` has `render(**settings)` (returns `image` as PIL, `png`, `output_id`, `seed`, `parameters`), `save(name, text | bytes | PIL image | dict)`, `log(message)`, `progress(done, total, what)`, `print(...)` and `client` (the full API: `lab(...)`, `embed(...)`, `image(id)`, …). Run one by hand with `python -m gradient.experiments.runner my_script.py --experiment <uuid> --params '{"model": "sd15"}'`. From your own Python, `gradient.client.Gradient` is the same client: `start_experiment(...)` makes everything it queues belong to that experiment.
+
 ### Project folders: Kurator, ArtAgents, digiKam
 
 A project folder hands gallery images to other tools and takes their work back. **Export** in the gallery (in the bulk bar for selected images, or *Export N…* in the toolbar for everything the current filters show) copies the images into a folder, by default `data/projects/<name>`:
@@ -307,6 +346,15 @@ Computes the derivative of the whole image with respect to the guidance scale, �
 - **↓ Save this prediction** saves the slider's preview at the chosen CFG (marked as a prediction, not a render); **↓ Save the signed tangent** saves ∂image/∂w with its sign (128 = no change).
 
 API: `POST /api/v1/lab/taylor-preview` with `{"base_request": {...}, "method": "auto" | "jvp" | "finite_difference", "delta": 0.5}`. The tangent comes back as an 8-bit PNG: value = 128 + 127·t / `tangent_scale`, with t in image units (0–1) per unit of CFG.
+
+### Maps
+
+Where and how much the image depends on a setting, on the noise and on the prompt, for the Lab's base settings. Every map can be saved (hover → *↓ Save*) and carries its settings and a note on how to read it.
+
+- **Formation** renders once and records each step: for every place, the step after which the model's predicted final image stops changing there (dark: settled early; bright: still changing late), and the share of the image settled after each step. Layout usually settles first, then shapes, then texture. The scale is the share of the run, so two models or samplers compare directly. The Explorer shows the same map under *When each place settled*.
+- **Sensitivity sweep** renders one setting at several values with the same seed: **CFG**, **Steps**, **LoRA weight** (the LoRA picked in the base settings) or **Word weight** (a word of the prompt, as `(word:w)`). Between neighbouring values it measures how much the image changed per unit (pixels; with a vision model also DINO, structure and content) and where (maps on one colour scale for the whole sweep). The chart marks **jumps** (at least twice the sweep's median): where the composition flips. Calm stretches are settings that don't matter much there. Use it to find the useful range of an unknown model's CFG and steps, or where a LoRA kicks in, where it works and where it breaks. The renders are saved to the gallery with their settings.
+- **Seed variance** renders new seeds and shows the per-pixel spread: bright places are left to chance, dark ones are fixed by the prompt and settings; *Average image* is the mean of the renders. **Uncertainty from a step** keeps the first part of the run (e.g. 25 %, 50 %, 75 %) and branches with new noise from there: how much is still undecided at that point, over the whole image.
+- **Guidance** renders once with CFG above 1 and records, at every step, the difference between the conditional and the unconditional prediction, weighted by its effect on the predicted image (σ · w): where the prompt pulls the image away from the unconditional one, and when (early, middle and late maps on one scale, and the push per step). Guidance-distilled models (FLUX.1 dev, distilled FLUX.2/3, Turbo models) make no unconditional prediction, so there is nothing to map.
 
 ### Attention maps
 Shows where each word or concept is in the image. The tool picks the method from the model family; the switch above it overrides that.

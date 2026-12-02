@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Lab maps
+- **Maps** (a new Lab tool) for the Lab's base settings; every map can be saved with ↓ Save and carries its settings and how to read it:
+  - **Formation (settle-time map):** for every place, the step after which the model's predicted final image stops changing there; a curve of how much has settled after each step. On the run's own scale, so models and samplers compare. Also in the Explorer (*When each place settled*) and in `POST /lab/explore/start` (`settle_map_base64`, `settled`, `settle_median`).
+  - **Sensitivity sweep:** CFG, steps, a LoRA's weight or a word's weight at several values (same seed). Between neighbours: pixel change and (with DINO) structural change per unit, where it changed (maps on one scale for the sweep), calm stretches and jumps (≥ 2× the median). The Taylor preview's finite difference over a whole range: where a setting matters, where a LoRA kicks in and where it breaks. Each render is saved to the gallery with its settings.
+  - **Seed variance / uncertainty:** renders branched with new noise from step 0 (new seeds: what the prompt fixes and what it leaves to chance) or from later steps (what is still undecided there): per-pixel spread, the average image, DINO content spread.
+  - **Guidance map:** during one render, |conditional − unconditional| at every step, weighted by its effect on the predicted image (σ·w): where the prompt pushes and when (early/middle/late maps, push per step). Batched CFG and two-call true CFG; guidance-distilled models have nothing to map.
+- API: `POST /lab/sensitivity`, `/lab/variance-map`, `/lab/guidance-map`.
+
+### Linked noise
+- **`linked_noise`** (request field, 1–16): the starting noise is drawn as for the render that many times wider and taller (same seed) and averaged down. A small render then starts from exactly the coarse part of the big render's noise; at 1 it is a normal render. Works for pipelines that draw their noise through diffusers' `randn_tensor` (`linked_noise_applied` in the image's settings says whether it was).
+
+### Scripted experiments
+- **Experiment scripts:** Python files that drive GRADIENT over its API inside an experiment. Built-in ones ship with GRADIENT; yours go in `<data>/scripts/`. Gallery → *Experiments* → **Run a script…** lists them with a form for their parameters and runs them as separate processes (in a new experiment, or *Run a script here* in an open one); their output, status and *Stop* show under *Script runs*, their reports under *Files*.
+- **Linked small renders** (the first built-in script): for each prompt and seed, the full render and small renders at 1/2, 1/4, 1/8… with linked and with plain noise; does each small render find its own full render among the prompt's seeds (layout, colour, DINO), against chance? Writes report.md, results.csv, summary.json and contact sheets.
+- `gradient.client.Gradient`: a standard-library client for scripts and notebooks (render, image, lab, embed, experiments, files, log).
+- Experiments keep **files** (`POST/GET /experiments/{uuid}/files`, exported and imported with the experiment) and take **log lines** (`POST /experiments/{uuid}/log`). The **`X-Gradient-Experiment`** header puts the jobs a request queues into that experiment, whatever is active.
+- API: `GET /scripts`, `POST /scripts/{id}/run`, `GET /scripts/runs`, `GET /scripts/runs/{id}`, `POST /scripts/runs/{id}/stop`.
+
 ### Image settings
 - **Drop an image anywhere** on GRADIENT to read the settings inside it: GRADIENT's own (exact), A1111 / Forge / SD.Next / Civitai (`parameters` in PNGs, EXIF UserComment in JPEG and WEBP), ComfyUI (the sampler, prompts, size, checkpoint and LoRAs of the API graph) and InvokeAI. A dialog shows them with what can't be carried over (Karras schedules, hires fix, SDE samplers, models and LoRAs not installed here) and offers **Use settings**, **With a new seed**, **Send to Lab** / **Open in <tool>** and **Use as input image**. Models and LoRAs are matched to the installed ones by name; A1111 prompts load with A1111 prompt syntax, so `(word:1.2)` keeps its weight; samplers carry over for SD 1.x/SDXL-type models, flow-matching models keep their own. Dropping a file used to make the browser leave the app; the image-to-image input box still takes its own drops.
 - **Every Lab image carries its settings and what it is.** The PNGs Lab tools return now have the same `grad_parameters` and A1111 `parameters` as gallery images, plus `lab_tool`, `lab_map`, the list item (word, concept, step, quantization), the result's numbers and, for the maps that need it, a note on how to read them (e.g. the Taylor sensitivity map: |∂image/∂CFG|, colours stretched between its own percentiles). This covers right-click saves, downloads and the copies kept in a Lab run's `maps/` folder; dropping such a map on GRADIENT opens its tool with those settings. Render responses carry their settings inline too.

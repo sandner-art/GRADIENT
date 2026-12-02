@@ -272,6 +272,19 @@ class ExploreStartResponse(BaseModel):
     scheduler: str
     prompt: str = Field(..., description="The prompt in effect after the path")
     frames: list[ExploreFrame]
+    settle_map_base64: str | None = Field(
+        default=None,
+        description="Settle-time map: the step after which each place stops changing "
+        "(dark = settled early, bright = late), on the run's own 0..steps scale",
+    )
+    settle_overlay_base64: str | None = Field(default=None, description="The same over the image")
+    settled: list[float] = Field(
+        default_factory=list,
+        description="Share of the image settled after each step (index = step)",
+    )
+    settle_median: float | None = Field(
+        default=None, description="Step by which half of the image has settled"
+    )
     note: str | None = None
     performance_ms: float
 
@@ -505,3 +518,125 @@ class StyleCheckResponse(BaseModel):
     image_base64: str = Field(..., description="Contact sheet: unstyled row, then each variant")
     notes: list[str] = Field(default_factory=list)
     elapsed_s: float
+
+
+# --------------------------------------------------------------------------- analysis maps
+SweepParameter = Literal["guidance_scale", "num_inference_steps", "lora_weight", "word_weight"]
+
+
+class SensitivityRequest(BaseModel):
+    base_request: Text2ImageRequest
+    parameter: SweepParameter = Field(
+        default="guidance_scale",
+        description="What to sweep: CFG, steps, the weight of a LoRA, or the weight of a word",
+    )
+    values: list[float] | None = Field(
+        default=None,
+        min_length=2,
+        max_length=16,
+        description="Values to render, in order (default: a range for the parameter)",
+    )
+    lora_index: int = Field(default=0, ge=0, description="lora_weight: which LoRA of base_request")
+    word: str | None = Field(default=None, description="word_weight: the word (or phrase)")
+    feature_model: str | None = Field(
+        default=None, description="Vision model for structural change (default: installed DINO)"
+    )
+
+
+class SweepRender(BaseModel):
+    value: float
+    image_base64: str
+    parameters: dict
+    drift: float = Field(..., description="Mean pixel difference from the reference render (0–255)")
+    feature_drift: float | None = Field(
+        default=None, description="DINO distance from the reference render (0 = same)"
+    )
+
+
+class SweepPair(BaseModel):
+    low: float
+    high: float
+    rate: float = Field(..., description="Mean pixel change per unit of the parameter (0–255)")
+    feature_rate: float | None = Field(
+        default=None, description="DINO distance per unit (structure and content)"
+    )
+    jump: bool = Field(..., description="Change far above the sweep's median (≥ 2×)")
+    map_base64: str = Field(..., description="Where it changed (one scale for the whole sweep)")
+
+
+class SensitivityResponse(BaseModel):
+    parameter: str
+    label: str
+    seed: int
+    reference_value: float
+    renders: list[SweepRender]
+    pairs: list[SweepPair]
+    summary: str
+    feature_model: str | None = None
+    notes: list[str] = Field(default_factory=list)
+    performance_ms: float
+
+
+class VarianceRequest(ExploreBase):
+    at: list[float] = Field(
+        default_factory=lambda: [0.0],
+        min_length=1,
+        max_length=6,
+        description="Where to branch, as a fraction of the run: 0 = new seeds (seed variance), "
+        "0.3 = keep the first 30 % of the steps (uncertainty from there)",
+    )
+    branches: int = Field(default=8, ge=2, le=16, description="New noises per point")
+    seed: int | None = Field(default=None, description="First branch seed (default: seed + 1000)")
+    feature_model: str | None = None
+
+
+class VariancePoint(BaseModel):
+    step: int
+    fraction: float
+    spread: float = Field(..., description="Mean per-pixel standard deviation (0–255)")
+    feature_spread: float | None = Field(
+        default=None, description="Mean DINO distance of the branches from the image"
+    )
+    map_base64: str = Field(..., description="Per-pixel std across the branches (shared scale)")
+    overlay_base64: str
+    feature_map_base64: str | None = Field(
+        default=None, description="Where the content differs (DINO patches), over the image"
+    )
+    mean_image_base64: str = Field(..., description="The average of the branches and the image")
+    images_base64: list[str] = Field(..., description="Thumbnails of the branches")
+
+
+class VarianceResponse(BaseModel):
+    image_base64: str
+    seed: int
+    steps: int
+    points: list[VariancePoint]
+    summary: str
+    feature_model: str | None = None
+    note: str | None = None
+    performance_ms: float
+
+
+class GuidanceMapRequest(BaseModel):
+    base_request: Text2ImageRequest
+
+
+class GuidancePhase(BaseModel):
+    name: str
+    steps: list[int]
+    map_base64: str = Field(..., description="Mean |conditional − unconditional| in this phase")
+
+
+class GuidanceMapResponse(BaseModel):
+    image_base64: str
+    seed: int
+    method: str = Field(..., description="batched (one call per step) or two calls (true CFG)")
+    map_base64: str = Field(
+        ..., description="Total push of guidance on the predicted image: Σ σ·w·|cond − uncond|"
+    )
+    overlay_base64: str
+    phases: list[GuidancePhase]
+    push: list[float] = Field(..., description="Push per step (share of the total)")
+    disagreement: list[float] = Field(..., description="Mean |cond − uncond| per step")
+    summary: str
+    performance_ms: float

@@ -126,6 +126,38 @@ async def export(exp_uuid: str, images: bool = Query(default=True)):
     return FileResponse(path, media_type="application/zip", filename=name)
 
 
+class LogMessage(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    data: dict | None = None
+
+
+@router.post("/experiments/{exp_uuid}/files", summary="Keep a file with it (request body)")
+async def add_file(
+    exp_uuid: str, request: Request, name: str = Query(..., description="File name, no folders")
+):
+    try:
+        return await ex.add_file(exp_uuid, name, await request.body())
+    except (KeyError, ex.ExperimentError) as e:
+        raise _http(e) from e
+
+
+@router.get("/experiments/{exp_uuid}/files/{name}", summary="One of its files")
+async def get_file(exp_uuid: str, name: str):
+    try:
+        path = await ex.file_path(exp_uuid, name)
+    except (KeyError, ex.ExperimentError) as e:
+        raise _http(e) from e
+    return FileResponse(path, filename=path.name)
+
+
+@router.post("/experiments/{exp_uuid}/log", summary="A line in its log")
+async def add_message(exp_uuid: str, body: LogMessage = Body(...)):
+    try:
+        return await ex.add_message(exp_uuid, body.message, body.data)
+    except KeyError as e:
+        raise _http(e) from e
+
+
 @router.delete("/experiments/{exp_uuid}", summary="Delete it (runs, images and folder stay)")
 async def forget(exp_uuid: str):
     try:

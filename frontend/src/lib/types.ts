@@ -23,6 +23,8 @@ export interface DiffusionTaskBase {
 	num_inference_steps?: number;
 	guidance_scale?: number; // Allow float, string or list for scheduled CFG later? For now, number.
 	seed?: number | null;
+	/** start from the noise of the render this many times bigger, averaged down (same seed) */
+	linked_noise?: number | null;
 	custom_sigmas?: number[] | null;
 	scheduler_id?: string | null; // Added scheduler
 	loras?: LoRAParameter[] | null;
@@ -633,6 +635,12 @@ export interface ExploreStartResponse {
 	scheduler: string;
 	prompt: string;
 	frames: ExploreFrame[];
+	/** settle-time map: the step after which each place stops changing (share of the run) */
+	settle_map_base64?: string | null;
+	settle_overlay_base64?: string | null;
+	/** share of the image settled after each step (index = step) */
+	settled?: number[];
+	settle_median?: number | null;
 	note: string | null;
 	performance_ms: number;
 }
@@ -760,4 +768,97 @@ export interface SweepStatus {
 	images: number;
 	counts: Record<string, number>;
 	done: boolean;
+}
+
+// ---- analysis maps (/lab/sensitivity, /lab/variance-map, /lab/guidance-map)
+export type SweepParameter =
+	'guidance_scale' | 'num_inference_steps' | 'lora_weight' | 'word_weight';
+
+export interface SensitivityRequest {
+	base_request: Text2ImageRequest;
+	parameter: SweepParameter;
+	values?: number[] | null;
+	lora_index?: number;
+	word?: string | null;
+	feature_model?: string | null;
+}
+
+export interface SweepRender {
+	value: number;
+	image_base64: string;
+	parameters: Record<string, unknown>;
+	drift: number;
+	feature_drift: number | null;
+}
+
+export interface SweepPair {
+	low: number;
+	high: number;
+	rate: number;
+	feature_rate: number | null;
+	jump: boolean;
+	map_base64: string;
+}
+
+export interface SensitivityResponse {
+	parameter: SweepParameter;
+	label: string;
+	seed: number;
+	reference_value: number;
+	renders: SweepRender[];
+	pairs: SweepPair[];
+	summary: string;
+	feature_model: string | null;
+	notes: string[];
+	performance_ms: number;
+}
+
+export interface VarianceRequest {
+	base_request: Text2ImageRequest;
+	at: number[];
+	branches: number;
+	seed?: number | null;
+	feature_model?: string | null;
+}
+
+export interface VariancePoint {
+	step: number;
+	fraction: number;
+	spread: number;
+	feature_spread: number | null;
+	map_base64: string;
+	overlay_base64: string;
+	feature_map_base64: string | null;
+	mean_image_base64: string;
+	images_base64: string[];
+}
+
+export interface VarianceResponse {
+	image_base64: string;
+	seed: number;
+	steps: number;
+	points: VariancePoint[];
+	summary: string;
+	feature_model: string | null;
+	note: string | null;
+	performance_ms: number;
+}
+
+export interface GuidancePhase {
+	name: string;
+	steps: number[];
+	map_base64: string;
+}
+
+export interface GuidanceMapResponse {
+	image_base64: string;
+	seed: number;
+	method: string;
+	map_base64: string;
+	overlay_base64: string;
+	phases: GuidancePhase[];
+	push: number[];
+	disagreement: number[];
+	summary: string;
+	performance_ms: number;
 }

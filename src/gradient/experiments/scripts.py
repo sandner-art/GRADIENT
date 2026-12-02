@@ -1,0 +1,250 @@
+# src/gradient/experiments/scripts.py
+"""The app side of experiment scripts: list them (without running their code), start them
+as separate processes in an experiment, follow and stop them.
+
+A run's output goes to <experiment folder>/scripts/<time>-<script>.log; the experiment's log
+gets script_started and script_finished (exit code, seconds) from here, and whatever the
+script logs itself. See gradient.experiments.runner for what a script is."""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import datetime
+import json
+import logging
+import os
+import subprocess
+import sys
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from gradient.core.config import get_data_dir
+from gradient.gallery import experiments as ex
+
+from .runner import TYPES, coerce
+
+logger = logging.getLogger(__name__)
+
+BUILTIN = Path(__file__).parent / "builtin"
+
+
+def user_dir() -> Path:
+    path = get_data_dir() / "scripts"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def describe(path: Path, source: str) -> dict[str, Any]:
+    """Title, description and parameters of a script, read from its source (not run)."""
+    item: dict[str, Any] = {
+        "id": f"{source}.{path.stem}",
+        "name": path.stem,
+        "source": source,
+        "path": str(path),
+        "title": path.stem.replace("_", " "),
+        "description": "",
+        "parameters": {},
+        "error": None,
+    }
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        doc = ast.get_docstring(tree) or ""
+        first, _, rest = doc.strip().partition("\n")
+        item["title"] = first.strip() or item["title"]
+        item["description"] = rest.strip()
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "PARAMETERS" for t in node.targets
+            ):
+                params = ast.literal_eval(node.value)
+                if not isinstance(params, dict):
+                    raise ValueError("PARAMETERS must be a dict")
+                for name, p in params.items():
+                    if p.get("type", "text") not in TYPES:
+                        raise ValueError(f"{name}: unknown type {p.get('type')}")
+                item["parameters"] = params
+        if not any(isinstance(n, ast.FunctionDef) and n.name == "run" for n in tree.body):
+            item["error"] = "No run(ctx, **params) function"
+    except (SyntaxError, ValueError, OSError) as e:
+        item["error"] = f"{type(e).__name__}: {e}"
+    return item
+
+
+def list_scripts() -> list[dict[str, Any]]:
+    found = []
+    for source, folder in (("builtin", BUILTIN), ("user", user_dir())):
+        for path in sorted(folder.glob("*.py")):
+            if not path.name.startswith("_"):
+                found.append(describe(path, source))
+    return found
+
+
+def find(script_id: str) -> dict[str, Any]:
+    for item in list_scripts():
+        if item["id"] == script_id:
+            return item
+    raise KeyError(f"No script {script_id}")
+
+
+# --------------------------------------------------------------------------- runs
+@dataclass
+class Run:
+    id: str
+    script: str
+    title: str
+    experiment: str
+    slug: str
+    params: dict[str, Any]
+    log_path: Path
+    process: subprocess.Popen | None = None
+    started: float = field(default_factory=time.time)
+    finished: float | None = None
+    returncode: int | None = None
+    stopped: bool = False
+
+    def view(self, tail: int = 40) -> dict[str, Any]:
+        lines: list[str] = []
+        if self.log_path.is_file():
+            text = self.log_path.read_text(encoding="utf-8", errors="replace")
+            lines = text.splitlines()[-tail:]
+        status = (
+            "running" if self.finished is None else ("done" if self.returncode == 0 else "failed")
+        )
+        if self.stopped:
+            status = "stopped"
+        return {
+            "id": self.id,
+            "script": self.script,
+            "title": self.title,
+            "experiment": self.experiment,
+            "params": self.params,
+            "status": status,
+            "returncode": self.returncode,
+            "started": datetime.datetime.fromtimestamp(self.started, tz=datetime.UTC).isoformat(
+                timespec="seconds"
+            ),
+            "seconds": round((self.finished or time.time()) - self.started, 1),
+            "log_file": self.log_path.name,
+            "tail": lines,
+        }
+
+
+_runs: dict[str, Run] = {}
+
+
+async def start(
+    script_id: str, params: dict[str, Any], experiment: str | None, url: str
+) -> dict[str, Any]:
+    """Start a script in an experiment (a new one, named after the script, if none)."""
+    script = find(script_id)
+    if script["error"]:
+        raise ValueError(f"{script['title']}: {script['error']}")
+    values = coerce(script["parameters"], params)  # refuse bad parameters before starting
+    if experiment is None:  # "Short name: the question?" titles split into name and question
+        name, _, question = script["title"].partition(":")
+        question = question.strip() or script["description"].split("\n")[0]
+        exp = await ex.create(name.strip() or script["name"], question, activate=False)
+    else:
+        exp = await ex.get_experiment(experiment)
+    run_id = uuid.uuid4().hex[:10]
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    folder = ex.folder_of(exp["slug"]) / "scripts"
+    folder.mkdir(parents=True, exist_ok=True)
+    run = Run(
+        id=run_id,
+        script=script_id,
+        title=script["title"],
+        experiment=exp["uuid"],
+        slug=exp["slug"],
+        params=values,
+        log_path=folder / f"{stamp}-{script['name']}.log",
+    )
+    command = [
+        sys.executable,
+        "-m",
+        "gradient.experiments.runner",
+        script["path"],
+        "--url",
+        url,
+        "--experiment",
+        exp["uuid"],
+        "--params",
+        json.dumps(values),
+    ]
+    run.process = await asyncio.to_thread(_spawn, command, run.log_path)
+    _runs[run_id] = run
+    ex.append_log(
+        run.slug,
+        "script_started",
+        script=script_id,
+        run=run_id,
+        params=values,
+        log=run.log_path.name,
+    )
+    asyncio.get_running_loop().create_task(_watch(run))
+    return run.view()
+
+
+def _spawn(command: list[str], log_path: Path) -> subprocess.Popen:
+    """The script as a child process writing to its log (subprocess.Popen, not asyncio's:
+    that one needs a particular event loop on Windows)."""
+    env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
+    with log_path.open("wb") as out:  # the child keeps its own handle
+        return subprocess.Popen(
+            command,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            env=env,
+            cwd=str(get_data_dir()),
+        )
+
+
+async def _watch(run: Run) -> None:
+    code = await asyncio.to_thread(run.process.wait)
+    run.finished = time.time()
+    run.returncode = code
+    try:
+        ex.append_log(
+            run.slug,
+            "script_finished",
+            script=run.script,
+            run=run.id,
+            returncode=code,
+            stopped=run.stopped,
+            seconds=round(run.finished - run.started, 1),
+        )
+    except Exception as e:
+        logger.warning("Could not log the end of script run %s: %s", run.id, e)
+
+
+def runs(experiment: str | None = None) -> list[dict[str, Any]]:
+    items = [r for r in _runs.values() if experiment is None or r.experiment == experiment]
+    return [r.view() for r in sorted(items, key=lambda r: r.started, reverse=True)]
+
+
+def get_run(run_id: str) -> dict[str, Any]:
+    if run_id not in _runs:
+        raise KeyError(f"No script run {run_id}")
+    return _runs[run_id].view(tail=400)
+
+
+def stop(run_id: str) -> dict[str, Any]:
+    run = _runs.get(run_id)
+    if run is None:
+        raise KeyError(f"No script run {run_id}")
+    if run.finished is None and run.process is not None:
+        run.stopped = True
+        run.process.terminate()
+    return run.view()
+
+
+def stop_all() -> None:
+    for run in _runs.values():
+        if run.finished is None and run.process is not None:
+            run.stopped = True
+            run.process.terminate()

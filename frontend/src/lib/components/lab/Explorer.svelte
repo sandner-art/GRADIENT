@@ -352,6 +352,29 @@
 						{/each}
 					</div>
 				</div>
+				{#if start.settle_overlay_base64}
+					<details class="mt-1">
+						<summary class="cursor-pointer text-xs text-gray-600 dark:text-gray-300"
+							>When each place settled{start.settle_median !== null &&
+							start.settle_median !== undefined
+								? ` (half the image by step ${start.settle_median})`
+								: ''}</summary
+						>
+						<LabImage
+							b64={start.settle_overlay_base64}
+							alt="Settle-time map: dark settled early, bright late"
+							wrap="mt-1 inline-block max-w-xs"
+							class="h-auto w-full rounded"
+							file={{
+								tool: 'explore',
+								map: 'settle-time',
+								seed: start.seed,
+								model: lab.base.model_id
+							}}
+						/>
+						<p class={ui.help}>Dark: settled early · bright: still changing late.</p>
+					</details>
+				{/if}
 			{/if}
 		</div>
 

@@ -27,6 +27,7 @@ import shutil
 import threading
 import uuid
 import zipfile
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +71,8 @@ RESULT_COLUMNS = [
 
 _active: str | None = None  # uuid of the active experiment (cached; the DB has the flag)
 _log_lock = threading.Lock()
+# set per request from the X-Gradient-Experiment header (scripts, other apps): wins over _active
+request_experiment: ContextVar[str | None] = ContextVar("request_experiment", default=None)
 
 
 class ExperimentError(ValueError):
@@ -87,8 +90,10 @@ def current_experiment() -> str | None:
 
 
 def queue_meta() -> dict[str, Any]:
-    """Meta for every newly queued job (JobQueue.meta_defaults)."""
-    return {"experiment": _active} if _active else {}
+    """Meta for every newly queued job (JobQueue.meta_defaults): the request's experiment
+    (X-Gradient-Experiment header) or the active one."""
+    exp = request_experiment.get() or _active
+    return {"experiment": exp} if exp else {}
 
 
 async def load_active() -> str | None:
@@ -240,6 +245,7 @@ async def get_experiment(exp_uuid: str, log_limit: int = 300) -> dict[str, Any]:
         )
     view["run_list"] = runs
     view["log"] = await asyncio.to_thread(read_log, view["slug"], log_limit)
+    view["files"] = await asyncio.to_thread(list_files, view["slug"])
     return view
 
 
@@ -369,6 +375,69 @@ async def forget(exp_uuid: str) -> None:
     global _active
     if _active == exp_uuid:
         _active = None
+
+
+# --------------------------------------------------------------------------- files, messages
+_FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,120}$")
+MAX_FILE_BYTES = 256 * 1024 * 1024
+
+
+def files_dir(slug: str) -> Path:
+    return folder_of(slug) / "files"
+
+
+def list_files(slug: str) -> list[dict[str, Any]]:
+    folder = experiments_dir() / slug / "files"
+    if not folder.is_dir():
+        return []
+    return [
+        {"name": f.name, "size": f.stat().st_size, "modified": _iso(f.stat().st_mtime)}
+        for f in sorted(folder.iterdir(), key=lambda f: f.name.lower())
+        if f.is_file()
+    ]
+
+
+def _check_name(name: str) -> str:
+    name = name.strip()
+    if not _FILE_NAME.match(name) or ".." in name:
+        raise ExperimentError(
+            "File names: letters, digits, spaces, dot, dash and underscore (no folders)"
+        )
+    return name
+
+
+async def add_file(exp_uuid: str, name: str, data: bytes) -> dict[str, Any]:
+    """Keep a file (a script's report, a table, a picture) with the experiment."""
+    name = _check_name(name)
+    if len(data) > MAX_FILE_BYTES:
+        raise ExperimentError("The file is too large")
+    async with get_db_session() as db:
+        e = await _get(db, exp_uuid)
+        e.updated = _now()
+        slug = e.slug
+    folder = files_dir(slug)
+    folder.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread((folder / name).write_bytes, data)
+    append_log(slug, "file_added", file=name, size=len(data))
+    return {"name": name, "size": len(data)}
+
+
+async def file_path(exp_uuid: str, name: str) -> Path:
+    name = _check_name(name)
+    async with get_db_session() as db:
+        e = await _get(db, exp_uuid)
+        slug = e.slug
+    path = experiments_dir() / slug / "files" / name
+    if not path.is_file():
+        raise KeyError(f"No file {name}")
+    return path
+
+
+async def add_message(exp_uuid: str, message: str, data: dict[str, Any] | None = None) -> dict:
+    async with get_db_session() as db:
+        e = await _get(db, exp_uuid)
+        slug = e.slug
+    return append_log(slug, "message", message=message[:2000], **{"data": data} if data else {})
 
 
 # --------------------------------------------------------------------------- the queue
@@ -572,6 +641,10 @@ async def export_zip(exp_uuid: str, images: bool = True) -> tuple[Path, str]:
             log = experiments_dir() / exp_view["slug"] / "log.jsonl"
             if log.is_file():
                 z.write(log, "log.jsonl")
+            for f in list_files(exp_view["slug"]):
+                z.write(
+                    experiments_dir() / exp_view["slug"] / "files" / f["name"], f"files/{f['name']}"
+                )
 
     await asyncio.to_thread(write)
     append_log(exp_view["slug"], "exported", file=name, images=images)
@@ -629,6 +702,14 @@ async def import_zip(data: bytes, activate: bool = False) -> dict[str, Any]:
                     continue
                 entry["imported"] = True
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    for member in names:
+        if member.startswith("files/") and _safe_member(member):
+            name = member.removeprefix("files/")
+            if name and "/" not in name and _FILE_NAME.match(name):
+                folder = files_dir(slug)
+                folder.mkdir(parents=True, exist_ok=True)
+                with z.open(member) as src, (folder / name).open("wb") as out:
+                    shutil.copyfileobj(src, out)
     image_root = get_outputs_dir() / "imported" / slug
     runs_added = images_added = 0
     for r in doc.get("runs") or []:
