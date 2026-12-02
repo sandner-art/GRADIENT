@@ -387,11 +387,24 @@ def _box_blur(a: np.ndarray, r: int) -> np.ndarray:
 
 def pixel_mask(mask_b64: str | None, width: int, height: int, feather: int = 8) -> np.ndarray:
     """The region as a soft (H, W) pixel mask, feathered inwards: 1 deep inside, fading to 0 at
-    its edge over about 2×feather pixels, and exactly 0 outside it."""
+    its edge over about 2×feather pixels (less for a small region), and exactly 0 outside it."""
     m = mask_array(mask_b64, width, height)
     if mask_b64 is None or feather <= 0:
         return m
+    ys, xs = np.nonzero(m > 0.5)
+    if len(xs):  # a small region keeps a full-strength core
+        feather = min(feather, max(1, min(np.ptp(xs) + 1, np.ptp(ys) + 1) // 4))
     return np.clip(2 * _box_blur(m, max(1, feather // 2)) - 1, 0, 1) * (m > 0.5)
+
+
+def laplacian_energy(img: Image.Image, mask: np.ndarray | None = None) -> float:
+    """Fine detail: the variance of the luminance Laplacian (in the region, if given)."""
+    g = np.asarray(img.convert("L"), np.float32)
+    lap = 4 * g[1:-1, 1:-1] - g[:-2, 1:-1] - g[2:, 1:-1] - g[1:-1, :-2] - g[1:-1, 2:]
+    if mask is None:
+        return float(lap.var())
+    inside = mask[1:-1, 1:-1] > 0.5
+    return float(lap[inside].var()) if inside.sum() > 1 else 0.0
 
 
 # --------------------------------------------------------------------------- settings
@@ -1334,11 +1347,13 @@ def explore_branches(request: ExploreBranchesRequest) -> ExploreBranchesResponse
     mask = mask_array(request.mask_base64, req.width, req.height)
     fm, fm_note = _features(request.feature_model)
     base_params = req.model_dump(mode="json")
+    ref_detail = laplacian_energy(t.image, mask)
     results = []
     for op, branch in zip(ops, trajectories, strict=True):
         path = [*request.path, op]
         _remember(_key(req, request, path), branch)
         inside, outside, _ = region_distance(fm, t.image, branch.image, mask)
+        sharp = laplacian_energy(branch.image, mask) / ref_detail if ref_detail > 1e-6 else None
         params = {
             **base_params,
             "explore_path": [o.model_dump(mode="json") for o in path],
@@ -1356,6 +1371,7 @@ def explore_branches(request: ExploreBranchesRequest) -> ExploreBranchesResponse
                 parameters=params,
                 change=inside,
                 outside_change=outside if request.mask_base64 else None,
+                sharpness=round(sharp, 3) if sharp is not None else None,
             )
         )
     return ExploreBranchesResponse(

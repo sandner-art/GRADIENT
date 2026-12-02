@@ -10,6 +10,12 @@
 ### Explorer: lock to any image
 - **Explore a picture**: any image, rendered here or not (a photo, a drawing, an image-to-image render), in the Lab (*Explore a picture…*), by dropping it on the app (*Explore this picture*), or from the gallery (*Explore…* on an image whose run can't be replayed). The Explorer makes the picture's path through the model (encoded, then noised to each step's level with one fixed noise), so branches work as for a render and every pixel outside the region stays exactly the picture's. The prompt for the new parts is editable beside the picture.
 - **Keep the region's structure**: branches keep the region's coarse shapes (blocks of about 128 to 16 pixels) and get new detail only. For fixing details, deblurring, and variations that keep the composition.
+- **Presets** *Fix detail* and *Deblur* (structure kept and the step to branch from); each branch shows its fine detail compared with the image (*detail ×1.4*).
+
+### Zoom in: detail fixer and tiled upscaler
+- **Zoom into the region**: the region with a margin, upscaled to the model's size (up to ×4), explored as a picture. Branch it, compare, then **Paste back** the best branch: downscaled, its broad colour shift removed, only the region changed (feathered inside it). Saved to the gallery; zooms nest; *Back without pasting* returns.
+- **Upscale by tiles** (×2–×4): enlarges the image, then redraws it tile by tile at the model's size with each tile's structure kept and the overlap its neighbours drew locked. Saved to the gallery.
+- API: `POST /lab/fix/zoom`, `/lab/fix/paste` and `/lab/fix/upscale`. Lab runs no longer store their input pictures in the run's settings.
 
 ## 0.11.0 (2026-12-02)
 

@@ -20,7 +20,8 @@
 		mask = null,
 		onclose,
 		oncontinue,
-		onuse
+		onuse,
+		onpaste
 	}: {
 		items: ViewerItem[];
 		index: number;
@@ -28,6 +29,8 @@
 		onclose: () => void;
 		oncontinue?: (i: number) => void;
 		onuse?: (i: number) => void;
+		/** zoomed in: paste the branch back into the image it came from */
+		onpaste?: (i: number) => void;
 	} = $props();
 
 	type Mode = 'view' | 'wipe' | 'diff';
@@ -344,6 +347,13 @@
 		>
 		{#if index > 0}
 			<span class="flex gap-2">
+				{#if onpaste}
+					<button
+						type="button"
+						class="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+						onclick={() => onpaste?.(index)}>Paste back</button
+					>
+				{/if}
 				{#if oncontinue}
 					<button
 						type="button"

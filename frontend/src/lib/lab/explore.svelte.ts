@@ -14,6 +14,9 @@ import type {
 	ExploreOp,
 	ExploreStartResponse,
 	ExploreTokensResponse,
+	FixPasteResponse,
+	FixUpscaleResponse,
+	FixZoomResponse,
 	Text2ImageRequest
 } from '#lib/types.js';
 import { apiErrorMessage } from '#lib/utils/format.js';
@@ -29,8 +32,25 @@ export interface ExploreSession {
 	source: string;
 }
 
+/** A zoom into a region: where it came from, to paste the fixed crop back into. */
+export interface ZoomFrame {
+	/** the session zoomed from, its region and step */
+	session: ExploreSession;
+	mask: string | null;
+	step: number;
+	/** the image zoomed from (base64 PNG) */
+	image: string;
+	/** the crop in that image: x0, y0, x1, y1 */
+	box: number[];
+	factor: number;
+}
+
 export const explore = $state<{
 	session: ExploreSession | null;
+	/** zooms in, innermost last (empty: not zoomed) */
+	zooms: ZoomFrame[];
+	/** the latest tiled upscale */
+	upscaled: FixUpscaleResponse | null;
 	start: ExploreStartResponse | null;
 	/** the region as a PNG data URL (white = region); null = the whole image */
 	mask: string | null;
@@ -42,6 +62,8 @@ export const explore = $state<{
 	error: string | null;
 }>({
 	session: null,
+	zooms: [],
+	upscaled: null,
 	start: null,
 	mask: null,
 	map: null,
@@ -113,6 +135,8 @@ function clearResults(keepRegion = false) {
 /** Begin exploring a render (replaces the current session). */
 export function openSession(session: ExploreSession) {
 	explore.session = session;
+	explore.zooms = [];
+	explore.upscaled = null;
 	clearResults();
 	explore.step = 0;
 }
@@ -275,9 +299,9 @@ export function openPicture(
 	width: number,
 	height: number,
 	request: Text2ImageRequest,
-	source: string
+	source: string,
+	longest = Math.max(request.width ?? 512, request.height ?? 512)
 ) {
-	const longest = Math.max(request.width ?? 512, request.height ?? 512);
 	openSession({
 		base_request: { ...request, ...pictureSize(width, height, longest) },
 		init_image_base64: null,
@@ -286,6 +310,120 @@ export function openPicture(
 		path: [],
 		source
 	});
+}
+
+/**
+ * Zoom into the region: the region with some context, upscaled to the model's size, becomes
+ * the picture being explored (branch it with the structure kept, then paste one back).
+ */
+export async function zoomIn(context = 0.5) {
+	const s = explore.session;
+	const start = explore.start;
+	const mask = explore.mask;
+	if (!s || !start) return;
+	if (!mask) {
+		explore.error = 'Mark the region to zoom into first.';
+		return;
+	}
+	const size = Math.max(s.base_request.width ?? 512, s.base_request.height ?? 512);
+	const res = await run('Zooming in…', () =>
+		post<FixZoomResponse>('/lab/fix/zoom', {
+			image_base64: start.image_base64,
+			mask_base64: mask,
+			context,
+			size
+		})
+	);
+	if (!res) return;
+	const frame: ZoomFrame = {
+		session: s,
+		mask,
+		step: explore.step,
+		image: start.image_base64,
+		box: res.box,
+		factor: res.factor
+	};
+	const stack = [...explore.zooms, frame];
+	const crop = `data:image/png;base64,${res.image_base64}`;
+	openPicture(crop, res.width, res.height, s.base_request, `×${res.factor.toFixed(1)} zoom`);
+	explore.zooms = stack;
+	explore.mask = res.mask_base64;
+	await loadImage();
+}
+
+/** Leave the zoom without pasting: back to the image it came from, as it was. */
+export async function zoomBack() {
+	const z = explore.zooms.at(-1);
+	if (!z) return;
+	explore.session = z.session;
+	explore.zooms = explore.zooms.slice(0, -1);
+	clearResults();
+	explore.mask = z.mask;
+	explore.step = z.step;
+	await loadImage();
+}
+
+/**
+ * Paste a branch of the zoomed crop back into the image it came from (downscaled, colour
+ * matched, only the region changes). The result is saved and becomes the explored picture.
+ */
+export async function pasteBack(branch: ExploreBranch): Promise<FixPasteResponse | null> {
+	const z = explore.zooms.at(-1);
+	if (!z) return null;
+	const res = await run('Pasting it back…', () =>
+		post<FixPasteResponse>('/lab/fix/paste', {
+			image_base64: z.image,
+			patch_base64: branch.image_base64,
+			box: z.box,
+			mask_base64: z.mask,
+			base_request: z.session.base_request,
+			label: `×${z.factor.toFixed(1)} zoom · ${branch.label}`
+		})
+	);
+	if (!res) return null;
+	const stack = explore.zooms.slice(0, -1);
+	const fixed = `data:image/png;base64,${res.image_base64}`;
+	openPicture(
+		fixed,
+		res.width,
+		res.height,
+		z.session.base_request,
+		`fixed · ${z.session.source}`,
+		Math.max(res.width, res.height)
+	);
+	explore.zooms = stack;
+	explore.mask = z.mask;
+	explore.step = z.step;
+	await loadImage();
+	return res;
+}
+
+/** Upscale the image by tiles: enlarged, each tile's detail redrawn at the model's size. */
+export async function upscaleImage(factor: number, step: number, lockLow: number) {
+	const s = explore.session;
+	const start = explore.start;
+	if (!s || !start) return;
+	const res = await run(`Upscaling ×${factor} by tiles…`, () =>
+		post<FixUpscaleResponse>('/lab/fix/upscale', {
+			base_request: s.base_request,
+			image_base64: start.image_base64,
+			factor,
+			step,
+			lock_low: lockLow
+		})
+	);
+	if (res) explore.upscaled = res;
+}
+
+/** Explore an upscaled image (at its own size). */
+export async function exploreUpscaled() {
+	const u = explore.upscaled;
+	const s = explore.session;
+	if (!u || !s) return;
+	const image = `data:image/png;base64,${u.image_base64}`;
+	const source = `×${(u.parameters.upscale as { factor?: number } | undefined)?.factor ?? 2} of ${s.source}`;
+	openPicture(image, u.width, u.height, s.base_request, source, Math.max(u.width, u.height));
+	await loadImage();
 }
 
 /** Word replaced in a prompt (whole word, case-insensitive, first occurrence). */

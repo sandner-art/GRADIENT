@@ -570,6 +570,8 @@ def make_thumb(source: Path, output_id: int, size: int) -> Path:
 _MAIN_IMAGE_KEYS = ("image_base64", "base_image_base64")
 #: lists whose items (with image_base64 + parameters) are saved as gallery images
 _GALLERY_LISTS = ("branches", "cells", "renders")  # explorer branches, style check, sweeps
+#: request fields that hold input images (left out of the saved settings)
+_LARGE_INPUTS = ("init_image_base64", "source_image_base64", "image_base64", "patch_base64")
 
 
 def _ext(data: bytes) -> str:
@@ -582,11 +584,14 @@ async def record_lab_run(tool: str, request: Any, response: Any) -> dict[str, An
     started = time.time()
     run_uuid = str(uuid.uuid4())
     req = request.model_dump(mode="json")
-    req.pop("init_image_base64", None)  # large; the input image isn't part of the result
+    for key in _LARGE_INPUTS:  # input images aren't part of the result
+        req.pop(key, None)
     data = response.model_dump(mode="json")
     base_params = dict(req.get("base_request") or {})
     if "seed" in data:
         base_params["seed"] = data["seed"]
+    if isinstance(data.get("parameters"), dict):  # the result's own settings (zoom, upscale)
+        base_params.update(data["parameters"])
     folder, main, extra = await asyncio.to_thread(
         _write_lab_files, tool, run_uuid, req, data, base_params
     )

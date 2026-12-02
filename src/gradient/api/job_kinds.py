@@ -34,7 +34,7 @@ SUBMITTABLE: dict[str, type[BaseModel]] = {
     "xyz_grid": XYZGridRequest,
 }
 #: payload keys that are not stored in the database (large inline images)
-INLINE_KEYS = ("image_base64", "init_image_base64")
+INLINE_KEYS = ("image_base64", "init_image_base64", "source_image_base64", "patch_base64")
 
 
 def validate_payload(kind: str, payload: dict[str, Any]) -> dict[str, Any]:

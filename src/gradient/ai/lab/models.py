@@ -411,6 +411,11 @@ class ExploreBranch(BaseModel):
     parameters: dict = Field(..., description="Saved with the image (gallery, PNG metadata)")
     change: float | None = Field(default=None, description="Distance from the image in the region")
     outside_change: float | None = Field(default=None, description="Distance outside the region")
+    sharpness: float | None = Field(
+        default=None,
+        description="Fine detail in the region compared with the image (Laplacian variance "
+        "ratio): above 1 sharper, below 1 softer",
+    )
 
 
 class ExploreBranchesResponse(BaseModel):
@@ -662,4 +667,83 @@ class GuidanceMapResponse(BaseModel):
     push: list[float] = Field(..., description="Push per step (share of the total)")
     disagreement: list[float] = Field(..., description="Mean |cond − uncond| per step")
     summary: str
+    performance_ms: float
+
+
+# --------------------------------------------------------------------------- zoom in (fixer)
+class FixZoomRequest(BaseModel):
+    image_base64: str = Field(..., description="The image to zoom into (PNG or JPEG, base64)")
+    mask_base64: str = Field(..., description="The region (white or opaque), PNG")
+    context: float = Field(
+        default=0.5, ge=0, le=2, description="Margin around the region, as a share of its size"
+    )
+    size: int = Field(
+        default=1024,
+        ge=128,
+        le=2048,
+        description="Longer side of the zoomed crop: the model's size",
+    )
+    max_factor: float = Field(default=4.0, ge=1, le=8)
+
+
+class FixZoomResponse(BaseModel):
+    image_base64: str = Field(..., description="The crop, upscaled (PNG)")
+    mask_base64: str = Field(..., description="The region in the crop (PNG data URL)")
+    box: list[int] = Field(..., description="x0, y0, x1, y1 of the crop in the image")
+    factor: float
+    width: int
+    height: int
+
+
+class FixPasteRequest(BaseModel):
+    image_base64: str = Field(..., description="The image to paste into")
+    patch_base64: str = Field(..., description="The fixed crop, at any size (it is fitted to box)")
+    box: list[int] = Field(..., min_length=4, max_length=4)
+    mask_base64: str | None = Field(
+        default=None, description="The region in the image; only it changes (None: the whole box)"
+    )
+    feather: int = Field(default=8, ge=0, le=64)
+    match_colour: float = Field(
+        default=1.0,
+        ge=0,
+        le=1,
+        description="Remove the patch's broad colour and brightness shift (its blurred difference "
+        "from the image); new detail stays",
+    )
+    base_request: dict | None = Field(default=None, description="Settings saved with the result")
+    label: str | None = None
+
+
+class FixPasteResponse(BaseModel):
+    image_base64: str
+    width: int
+    height: int
+    change: float = Field(..., description="Mean change in the region, 0–255")
+    sharpness: float | None = Field(default=None, description="As ExploreBranch.sharpness")
+    parameters: dict = Field(..., description="Saved with the image")
+
+
+class FixUpscaleRequest(BaseModel):
+    base_request: Text2ImageRequest = Field(
+        ..., description="Model, prompt, steps, sampler and seed; its size is the tile size"
+    )
+    image_base64: str
+    factor: float = Field(default=2.0, ge=1, le=4)
+    overlap: int = Field(default=64, ge=16, le=512, description="Pixels shared by neighbour tiles")
+    step: int | None = Field(
+        default=None, ge=0, description="Branch every tile from this step (default: 55 % in)"
+    )
+    lock_low: int | None = Field(
+        default=4, ge=2, le=16, description="Keep each tile's coarse structure (as the Explorer)"
+    )
+
+
+class FixUpscaleResponse(BaseModel):
+    image_base64: str
+    width: int
+    height: int
+    tiles: int
+    step: int
+    seed: int
+    parameters: dict
     performance_ms: float

@@ -14,13 +14,18 @@
 		backTo,
 		continueFrom,
 		explore,
+		exploreUpscaled,
 		loadImage,
 		measure,
 		openSession,
+		pasteBack,
 		renderBranches,
 		replaceWord,
 		setPicturePrompt,
-		suggestWords
+		suggestWords,
+		upscaleImage,
+		zoomBack,
+		zoomIn
 	} from '#lib/lab/explore.svelte.js';
 	import { baseProblem, baseRequest, lab } from '#lib/lab/labState.svelte.js';
 	import * as ui from '#lib/lab/ui.js';
@@ -49,6 +54,27 @@
 	let loraWeights = $state('');
 	/** keep the region's coarse structure (latent pixels per block; 0 = off) */
 	let lockLow = $state(0);
+	let zoomContext = $state(0.5);
+	let upscaleFactor = $state(2);
+	let upscaleDetail = $state(0.55);
+
+	/** Starting points: fix a detail (forms kept) or deblur (almost all kept, early step). */
+	function preset(kind: 'detail' | 'deblur') {
+		lockLow = kind === 'detail' ? 4 : 2;
+		const at = kind === 'detail' ? 0.45 : 0.3;
+		explore.step = Math.min(Math.max(0, steps - 1), Math.round(steps * at));
+		variations = Math.max(variations, 4);
+	}
+
+	async function paste(b: ExploreBranch | undefined) {
+		if (!b || busy) return;
+		viewing = null;
+		const res = await pasteBack(b);
+		if (res) notify('Pasted back and saved to the gallery', 'success');
+	}
+
+	const sharpText = (v: number | null | undefined) =>
+		v === null || v === undefined ? '' : `detail ×${v.toFixed(1)}`;
 	const LOCKS: [number, string][] = [
 		[0, 'off: anything can change'],
 		[16, 'broad layout (~128 px)'],
@@ -81,6 +107,10 @@
 	const session = $derived(explore.session);
 	const hasLora = $derived(!!session?.base_request.loras?.length);
 	const busy = $derived(lab.busy !== null);
+	const zoom = $derived(explore.zooms.at(-1) ?? null);
+	const zoomSize = $derived(
+		Math.max(session?.base_request.width ?? 512, session?.base_request.height ?? 512)
+	);
 
 	async function beginFromLab() {
 		const problem = baseProblem();
@@ -310,6 +340,17 @@
 
 	{#if start && session}
 		<div class="{ui.card} space-y-3 {compact ? '!p-3' : ''}">
+			{#if zoom}
+				<div class="{ui.noteBox} flex flex-wrap items-center gap-2 text-xs" role="status">
+					<span class="min-w-0 flex-1"
+						>Zoomed ×{zoom.factor.toFixed(1)} into {zoom.session.source}. Branch the region (preset
+						<b>Fix detail</b>), compare, then <b>Paste back</b> the best branch.</span
+					>
+					<button type="button" class={ui.secondaryButton} disabled={busy} onclick={zoomBack}
+						>Back without pasting</button
+					>
+				</div>
+			{/if}
 			<nav class="flex flex-wrap items-center gap-1 text-xs" aria-label="Path through the model">
 				<button
 					type="button"
@@ -601,7 +642,24 @@
 		</div>
 
 		<div class="{ui.card} space-y-3 {compact ? '!p-3' : ''}">
-			<h3 class="font-semibold">{compact ? 'Branch' : '3 · Branch'}</h3>
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<h3 class="font-semibold">{compact ? 'Branch' : '3 · Branch'}</h3>
+				<div class="flex items-center gap-1 text-xs">
+					<span class="text-gray-500">Presets</span>
+					<button
+						type="button"
+						class="rounded-full border border-gray-300 px-2 py-0.5 hover:bg-gray-100 dark:border-gray-600 dark:hover:bg-gray-700"
+						title="New detail in the region's forms: keeps shapes of about 32 px, from 45 % of the run"
+						onclick={() => preset('detail')}>Fix detail</button
+					>
+					<button
+						type="button"
+						class="rounded-full border border-gray-300 px-2 py-0.5 hover:bg-gray-100 dark:border-gray-600 dark:hover:bg-gray-700"
+						title="Sharp detail for a blurry region: keeps everything coarser than about 16 px, from 30 % of the run"
+						onclick={() => preset('deblur')}>Deblur</button
+					>
+				</div>
+			</div>
 			<div>
 				<label
 					class="flex items-center justify-between text-xs text-gray-600 dark:text-gray-300"
@@ -714,6 +772,7 @@
 							const b = branchAt(i);
 							if (b) void useAsInput(b);
 						}}
+						onpaste={zoom ? (i) => void paste(branchAt(i)) : undefined}
 					/>
 				{:else}
 					<button
@@ -739,6 +798,13 @@
 								</button>
 								<div class="mt-1 flex items-center gap-1 text-xs">
 									<span class="flex-1 truncate font-medium" title={b.label}>{b.label}</span>
+									{#if b.sharpness !== null && b.sharpness !== undefined}
+										<span
+											class="text-gray-500"
+											title="Fine detail in the region compared with the image (above 1: sharper)"
+											>{sharpText(b.sharpness)}</span
+										>
+									{/if}
 									{#if b.change !== null}
 										<span
 											class="h-1.5 w-10 rounded bg-gray-100 dark:bg-gray-700"
@@ -752,6 +818,16 @@
 									{/if}
 								</div>
 								<div class="mt-1 flex flex-wrap gap-x-2 text-xs">
+									{#if zoom}
+										<button
+											type="button"
+											class="font-medium text-indigo-600 hover:underline disabled:opacity-50 dark:text-indigo-400"
+											disabled={busy}
+											title="Into {zoom.session
+												.source}: downscaled, colour matched, only the region changes"
+											onclick={() => paste(b)}>Paste back</button
+										>
+									{/if}
 									<button
 										type="button"
 										class="text-indigo-600 hover:underline disabled:opacity-50 dark:text-indigo-400"
@@ -784,6 +860,103 @@
 						{/each}
 					</div>
 				{/if}
+			</div>
+		{/if}
+
+		{#if !compact}
+			<div class="{ui.card} space-y-3">
+				<h3 class="font-semibold">4 · Zoom in</h3>
+				<p class={ui.help}>
+					Small details (eyes, hands, text) get the model's full resolution: the region and a margin
+					are cropped, upscaled to {zoomSize} px and explored here. Branch it with
+					<b>Fix detail</b>, then <b>Paste back</b> the best branch: only the region changes, its colours
+					matched.
+				</p>
+				<div class="flex flex-wrap items-end gap-3">
+					<label class="text-xs"
+						>Margin
+						<select class={ui.sized(ui.smallInput, 'w-32')} bind:value={zoomContext}>
+							<option value={0.25}>small</option>
+							<option value={0.5}>medium</option>
+							<option value={1}>large</option>
+						</select>
+					</label>
+					<button
+						type="button"
+						class={ui.secondaryButton}
+						disabled={busy || !explore.mask}
+						title={explore.mask ? '' : 'Mark the region first'}
+						onclick={() => zoomIn(zoomContext)}>Zoom into the region</button
+					>
+				</div>
+				<div class="border-t border-gray-200 pt-3 dark:border-gray-700">
+					<p class={ui.help}>
+						<b>Upscale by tiles</b>: enlarges the whole image, then redraws it tile by tile at the
+						model's size, each tile keeping its structure ({lockLow
+							? 'as set under Branch'
+							: 'forms, about 32 px'}) and the pixels its neighbours already drew.
+					</p>
+					<div class="mt-2 flex flex-wrap items-end gap-3">
+						<label class="text-xs"
+							>Factor
+							<select class={ui.sized(ui.smallInput, 'w-20')} bind:value={upscaleFactor}>
+								<option value={2}>×2</option>
+								<option value={3}>×3</option>
+								<option value={4}>×4</option>
+							</select>
+						</label>
+						<label class="text-xs"
+							>New detail
+							<select class={ui.sized(ui.smallInput, 'w-28')} bind:value={upscaleDetail}>
+								<option value={0.7}>subtle</option>
+								<option value={0.55}>medium</option>
+								<option value={0.4}>strong</option>
+							</select>
+						</label>
+						<button
+							type="button"
+							class={ui.secondaryButton}
+							disabled={busy}
+							onclick={() =>
+								upscaleImage(
+									upscaleFactor,
+									Math.min(steps - 1, Math.round(steps * upscaleDetail)),
+									lockLow || 4
+								)}>Upscale ×{upscaleFactor}</button
+						>
+					</div>
+					{#if explore.upscaled}
+						{@const u = explore.upscaled}
+						<div class="mt-3 space-y-2">
+							<LabImage
+								b64={u.image_base64}
+								alt="Upscaled image"
+								wrap="inline-block max-w-full"
+								class="max-h-96 max-w-full rounded"
+								file={{ tool: 'explore', map: 'upscale', seed: u.seed, model: lab.base.model_id }}
+							/>
+							<p class={ui.help}>
+								{u.width} × {u.height} · {u.tiles} tiles from step {u.step} · saved to the gallery · {(
+									u.performance_ms / 1000
+								).toFixed(1)} s
+							</p>
+							<div class="flex flex-wrap gap-2">
+								<button
+									type="button"
+									class={ui.secondaryButton}
+									disabled={busy}
+									onclick={exploreUpscaled}>Explore it</button
+								>
+								<button
+									type="button"
+									class={ui.secondaryButton}
+									onclick={() => useAsInitImage(ui.png(u.image_base64), u.parameters)}
+									>Use as input</button
+								>
+							</div>
+						</div>
+					{/if}
+				</div>
 			</div>
 		{/if}
 	{/if}

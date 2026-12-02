@@ -711,6 +711,38 @@ export interface ExploreBranch {
 	parameters: Record<string, unknown>;
 	change: number | null;
 	outside_change: number | null;
+	/** fine detail in the region compared with the image (>1 sharper) */
+	sharpness?: number | null;
+}
+
+/** Zoom in: the region with context, upscaled to the model's size. */
+export interface FixZoomResponse {
+	image_base64: string;
+	mask_base64: string;
+	box: number[];
+	factor: number;
+	width: number;
+	height: number;
+}
+
+export interface FixPasteResponse {
+	image_base64: string;
+	width: number;
+	height: number;
+	change: number;
+	sharpness: number | null;
+	parameters: Record<string, unknown>;
+}
+
+export interface FixUpscaleResponse {
+	image_base64: string;
+	width: number;
+	height: number;
+	tiles: number;
+	step: number;
+	seed: number;
+	parameters: Record<string, unknown>;
+	performance_ms: number;
 }
 
 export interface ExploreBranchesResponse {

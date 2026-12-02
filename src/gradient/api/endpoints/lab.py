@@ -17,6 +17,7 @@ from gradient.ai.lab.attention import attention_maps
 from gradient.ai.lab.concept_attention import concept_attention_maps, concept_support
 from gradient.ai.lab.embed import decode_image, embed
 from gradient.ai.lab.explorer import explore_branches, explore_map, explore_start, explore_tokens
+from gradient.ai.lab.fixer import paste, upscale, zoom
 from gradient.ai.lab.maps import guidance_map, sensitivity_sweep, variance_map
 from gradient.ai.lab.models import (
     AblationRequest,
@@ -35,6 +36,12 @@ from gradient.ai.lab.models import (
     ExploreStartResponse,
     ExploreTokensRequest,
     ExploreTokensResponse,
+    FixPasteRequest,
+    FixPasteResponse,
+    FixUpscaleRequest,
+    FixUpscaleResponse,
+    FixZoomRequest,
+    FixZoomResponse,
     GuidanceMapRequest,
     GuidanceMapResponse,
     QuantReportRequest,
@@ -74,6 +81,8 @@ EXPLORE_TOKENS = register_lab_kind(
     "explore_tokens", explore_tokens, ExploreTokensRequest, save=False
 )
 EXPLORE_BRANCHES = register_lab_kind("explore_branches", explore_branches, ExploreBranchesRequest)
+FIX_PASTE = register_lab_kind("fix_paste", paste, FixPasteRequest)
+FIX_UPSCALE = register_lab_kind("fix_upscale", upscale, FixUpscaleRequest)
 SENSITIVITY = register_lab_kind("sensitivity", sensitivity_sweep, SensitivityRequest)
 VARIANCE = register_lab_kind("variance_map", variance_map, VarianceRequest)
 GUIDANCE_MAP = register_lab_kind("guidance_map", guidance_map, GuidanceMapRequest)
@@ -183,6 +192,42 @@ async def handle_explore_branches(request: ExploreBranchesRequest = Body(...)):
         return await _run_lab(EXPLORE_BRANCHES, request)
     except Exception as e:
         raise to_http_error(e, "explorer branches") from e
+
+
+@router.post(
+    "/lab/fix/zoom",
+    response_model=FixZoomResponse,
+    summary="Zoom in: the region with context, upscaled to the model's size (explore it next)",
+)
+async def handle_fix_zoom(request: FixZoomRequest = Body(...)):
+    try:
+        return await asyncio.to_thread(zoom, request)  # image work only, no model
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.post(
+    "/lab/fix/paste",
+    response_model=FixPasteResponse,
+    summary="Zoom in: paste a fixed crop back (colour matched, feathered inside the region)",
+)
+async def handle_fix_paste(request: FixPasteRequest = Body(...)):
+    try:
+        return await _run_lab(FIX_PASTE, request)
+    except Exception as e:
+        raise to_http_error(e, "paste back") from e
+
+
+@router.post(
+    "/lab/fix/upscale",
+    response_model=FixUpscaleResponse,
+    summary="Upscale by tiles: enlarge, then redraw each tile's detail at the model's size",
+)
+async def handle_fix_upscale(request: FixUpscaleRequest = Body(...)):
+    try:
+        return await _run_lab(FIX_UPSCALE, request, priority=0)  # long, like a render
+    except Exception as e:
+        raise to_http_error(e, "tiled upscale") from e
 
 
 @router.post(
