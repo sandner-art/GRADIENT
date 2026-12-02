@@ -21,6 +21,7 @@ from sqlalchemy.orm import selectinload
 
 from gradient.core.config import get_outputs_dir
 from gradient.database.models import (
+    Experiment,
     ExperimentRun,
     GeneratedOutput,
     OutputCaption,
@@ -29,6 +30,7 @@ from gradient.database.models import (
     ProjectItem,
 )
 from gradient.database.session import get_db_session
+from gradient.gallery.experiments import current_experiment
 
 from .metadata import output_fields, png_info
 
@@ -114,6 +116,7 @@ def filtered_outputs(
     favorite: bool | None = None,
     tag: str | None = None,
     project: str | None = None,
+    experiment: str | None = None,
     since: datetime.datetime | None = None,
     until: datetime.datetime | None = None,
     output_type: str | None = "image",
@@ -153,6 +156,8 @@ def filtered_outputs(
                 .where(Project.uuid == project)
             )
         )
+    if experiment:
+        stmt = stmt.where(ExperimentRun.experiment_uuid == experiment)
     if since:
         stmt = stmt.where(GeneratedOutput.creation_time >= since)
     if until:
@@ -368,6 +373,15 @@ async def facets() -> dict[str, Any]:
                 .order_by(Project.name)
             )
         ).all()
+        experiments = (
+            await db.execute(
+                select(Experiment.uuid, Experiment.name, func.count(GeneratedOutput.id))
+                .outerjoin(ExperimentRun, ExperimentRun.experiment_uuid == Experiment.uuid)
+                .outerjoin(GeneratedOutput, GeneratedOutput.run_id == ExperimentRun.id)
+                .group_by(Experiment.id)
+                .order_by(desc(Experiment.updated))
+            )
+        ).all()
         total = await db.scalar(select(func.count()).where(images))
         favorites = await db.scalar(
             select(func.count()).where(images, GeneratedOutput.favorite.is_(True))
@@ -377,6 +391,7 @@ async def facets() -> dict[str, Any]:
         "run_types": [{"run_type": t, "count": n} for t, n in types],
         "tags": [{"tag": t, "count": n} for t, n in tags],
         "projects": [{"uuid": u, "name": n, "count": c} for u, n, c in projects],
+        "experiments": [{"uuid": u, "name": n, "count": c} for u, n, c in experiments],
         "total": total or 0,
         "favorites": favorites or 0,
     }
@@ -581,6 +596,7 @@ async def record_lab_run(tool: str, request: Any, response: Any) -> dict[str, An
         run = ExperimentRun(
             run_uuid=run_uuid,
             run_type=f"lab_{tool}",
+            experiment_uuid=current_experiment(),
             start_time=datetime.datetime.fromtimestamp(started, tz=datetime.UTC),
             end_time=datetime.datetime.now(tz=datetime.UTC),
             status="completed",

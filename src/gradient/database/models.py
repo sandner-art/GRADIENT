@@ -46,12 +46,32 @@ class ExperimentRun(Base):
     # For grid, this might store base + axes definitions
     base_parameters = Column(JSON, nullable=True)
     user_notes = Column(Text, nullable=True)  # Optional user-added notes
+    # the experiment this run belongs to (Experiment.uuid); set when it is created
+    experiment_uuid = Column(String, nullable=True, index=True)
 
     # Relationship to generated outputs for this run
     outputs = relationship("GeneratedOutput", back_populates="run", cascade="all, delete-orphan")
 
     def __repr__(self):
         return f"<ExperimentRun(id={self.id}, uuid='{self.run_uuid}', type='{self.run_type}', status='{self.status}')>"
+
+
+class Experiment(Base):
+    """A research question and the runs made to answer it: notes, a log, export/import."""
+
+    __tablename__ = "experiments"
+
+    id = Column(Integer, primary_key=True)
+    uuid = Column(String, unique=True, index=True, nullable=False)
+    name = Column(String, nullable=False)
+    slug = Column(String, unique=True, nullable=False)  # its folder in <data>/experiments/
+    question = Column(Text, nullable=True)  # what it should find out
+    notes = Column(Text, nullable=True)
+    status = Column(String, nullable=False, default="open")  # open, done
+    active = Column(Boolean, nullable=False, default=False, server_default="0")
+    created = Column(DateTime, default=_utcnow, nullable=False)
+    updated = Column(DateTime, default=_utcnow, nullable=False)
+    source = Column(JSON, nullable=True)  # for an imported one: file, exported, gradient
 
 
 class GeneratedOutput(Base):

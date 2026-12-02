@@ -10,7 +10,7 @@ import { t2iFormStore } from '#lib/stores/t2iFormStore.js';
 
 export type Tab = 't2i' | 'i2i' | 'grid' | 'gallery' | 'lab' | 'chat' | 'models';
 
-export type GalleryView = 'images' | 'runs' | 'projects';
+export type GalleryView = 'images' | 'runs' | 'projects' | 'experiments';
 
 /** One entry of a right-click menu. */
 export type MenuItem =

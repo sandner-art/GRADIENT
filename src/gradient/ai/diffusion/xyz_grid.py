@@ -10,6 +10,7 @@ import uuid  # Import uuid
 from gradient.core.jobs import JobCancelled, report_progress
 from gradient.database.models import ExperimentRun  # Import model
 from gradient.database.session import get_db_session, update_run_status  # Import updater
+from gradient.gallery.experiments import current_experiment
 
 from .models import Text2ImageRequest, XYZGridRequest, XYZGridResult
 from .pipelines import resolve_seed, run_text_to_image
@@ -33,6 +34,7 @@ async def run_xyz_grid(request: XYZGridRequest, run_uuid: str | None = None) -> 
             db_run = ExperimentRun(
                 run_uuid=run_uuid,
                 run_type="xyz_grid",
+                experiment_uuid=current_experiment(),
                 start_time=datetime.datetime.fromtimestamp(start_time, tz=datetime.UTC),
                 status="running",
                 # Store base parameters and axis definitions

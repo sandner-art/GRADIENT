@@ -4,6 +4,7 @@
 	import { onMount } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import ExportDialog from './ExportDialog.svelte';
+	import ExperimentsPanel from './ExperimentsPanel.svelte';
 	import ProjectsPanel from './ProjectsPanel.svelte';
 	import RatingStars from './RatingStars.svelte';
 	import {
@@ -20,6 +21,12 @@
 	import { gallery, patchItem, removeItems } from '#lib/gallery/state.svelte.js';
 	import * as ui_ from '#lib/lab/ui.js';
 	import { onJobChange } from '#lib/stores/queue.svelte.js';
+	import { addToExperiment } from '#lib/experiments.js';
+	import {
+		activeExperiment,
+		experiments,
+		refreshExperiments
+	} from '#lib/stores/experiment.svelte.js';
 	import { imageMenu } from '#lib/gallery/menus.js';
 	import {
 		goTo,
@@ -52,7 +59,17 @@
 	const f = $derived(ui.galleryFilter);
 	const ids = $derived(gallery.items.map((i) => i.id));
 	const activeFilters = $derived(
-		!!(f.run || f.model || f.run_type || f.q || f.min_rating || f.favorite || f.tag || f.project)
+		!!(
+			f.run ||
+			f.model ||
+			f.run_type ||
+			f.q ||
+			f.min_rating ||
+			f.favorite ||
+			f.tag ||
+			f.project ||
+			f.experiment
+		)
 	);
 
 	function setFilter(changes: Partial<GalleryFilter>) {
@@ -188,6 +205,14 @@
 					{ rating: null, rate: (stars) => bulk('rate', stars) },
 					{ label: 'Add to favourites', run: () => bulk('favorite', true) },
 					{ label: 'Remove from favourites', run: () => bulk('favorite', false) },
+					...(activeExperiment()
+						? [
+								{
+									label: `Add ${n} to “${activeExperiment()!.name}”`,
+									run: () => addSelectedTo(experiments.active!)
+								}
+							]
+						: []),
 					{
 						label: `Export ${n} to a project…`,
 						run: () => (exporting = { target: { ids: [...selected] }, count: n })
@@ -240,6 +265,24 @@
 			}),
 			item?.prompt ?? undefined
 		);
+	}
+
+	/** Add the selected images' runs to an experiment (the whole runs: a grid joins as one). */
+	async function addSelectedTo(uuid: string) {
+		const exp = experiments.items.find((x) => x.uuid === uuid);
+		try {
+			const r = await addToExperiment(uuid, [...selected]);
+			notify(
+				`Added ${r.added.length} run${r.added.length === 1 ? '' : 's'} to ${exp?.name ?? 'the experiment'}`,
+				'success',
+				undefined,
+				2500
+			);
+			refreshFacets();
+			refreshExperiments().catch(() => {});
+		} catch (e) {
+			notify(apiErrorMessage(e), 'error');
+		}
 	}
 
 	async function bulk(action: Parameters<typeof bulkAction>[1], value?: unknown) {
@@ -309,7 +352,7 @@
 	<div class="{ui_.card} space-y-3">
 		<div class="flex flex-wrap items-center justify-between gap-2">
 			<div class="inline-flex rounded-md shadow-sm" role="group" aria-label="Gallery view">
-				{#each [['images', 'Images'], ['runs', 'Runs'], ['projects', 'Projects']] as [id, label], i (id)}
+				{#each [['images', 'Images'], ['runs', 'Runs'], ['experiments', 'Experiments'], ['projects', 'Projects']] as [id, label], i (id)}
 					<button
 						type="button"
 						class="border border-gray-300 px-3 py-1.5 text-sm font-medium dark:border-gray-600"
@@ -385,6 +428,19 @@
 							>{t.tag} ({t.count})</option
 						>{/each}
 				</select>
+				{#if gallery.facets?.experiments?.length}
+					<select
+						class={ui_.sized(ui_.smallInput, 'w-auto pr-8')}
+						aria-label="Experiment"
+						value={f.experiment ?? ''}
+						onchange={(e) => setFilter({ experiment: e.currentTarget.value || null })}
+					>
+						<option value="">Any experiment</option>
+						{#each gallery.facets.experiments as ex (ex.uuid)}<option value={ex.uuid}
+								>{ex.name} ({ex.count})</option
+							>{/each}
+					</select>
+				{/if}
 				{#if gallery.facets?.projects?.length}
 					<select
 						class={ui_.sized(ui_.smallInput, 'w-auto pr-8')}
@@ -451,6 +507,21 @@
 								class="ml-1"
 								aria-label="Remove run filter"
 								onclick={() => setFilter({ run: null })}>✕</button
+							>
+						</span>
+					{/if}
+					{#if f.experiment}
+						<span
+							class="rounded bg-amber-100 px-2 py-0.5 text-amber-900 dark:bg-amber-900 dark:text-amber-100"
+						>
+							experiment {gallery.facets?.experiments?.find((x) => x.uuid === f.experiment)?.name ??
+								experiments.items.find((x) => x.uuid === f.experiment)?.name ??
+								'…'}
+							<button
+								type="button"
+								class="ml-1"
+								aria-label="Remove experiment filter"
+								onclick={() => setFilter({ experiment: null })}>✕</button
 							>
 						</span>
 					{/if}
@@ -617,6 +688,24 @@
 					onclick={() => (exporting = { target: { ids: [...selected] }, count: selected.size })}
 					>Export…</button
 				>
+				{#if experiments.items.some((x) => x.status === 'open')}
+					<select
+						class={ui_.sized(ui_.smallInput, 'w-auto pr-8')}
+						aria-label="Add the selected images' runs to an experiment"
+						title="Adds the runs these images belong to (a grid joins as a whole)"
+						value=""
+						onchange={(e) => {
+							const uuid = e.currentTarget.value;
+							e.currentTarget.value = '';
+							if (uuid) addSelectedTo(uuid);
+						}}
+					>
+						<option value="">Add to experiment…</option>
+						{#each experiments.items.filter((x) => x.status === 'open') as ex (ex.uuid)}<option
+								value={ex.uuid}>{ex.name}{ex.active ? ' (active)' : ''}</option
+							>{/each}
+					</select>
+				{/if}
 				<button
 					type="button"
 					class="rounded px-2 py-1 text-red-600 hover:bg-red-50 dark:hover:bg-red-950"
@@ -641,6 +730,20 @@
 				</span>
 			</div>
 		{/if}
+	{:else if ui.galleryView === 'experiments'}
+		<ExperimentsPanel
+			onshow={(uuid, run) => {
+				search = '';
+				ui.galleryFilter = run
+					? { sort: 'oldest', experiment: uuid, run }
+					: { sort: f.sort ?? 'newest', experiment: uuid };
+				ui.galleryView = 'images';
+			}}
+			onchange={() => {
+				refreshFacets();
+				load(true, true);
+			}}
+		/>
 	{:else if ui.galleryView === 'projects'}
 		<ProjectsPanel
 			onshow={(uuid) => {

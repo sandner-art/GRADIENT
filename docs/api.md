@@ -110,6 +110,23 @@ Project folders for other tools; see the [user guide](user_guide.md#project-fold
 *   **`POST /projects/{uuid}/sync`**: `caption_source` (label for `name.txt` captions, default `artagents`), `captions_as_tags`. Returns counts (`tags_added`, `tags_removed`, `ratings_changed`, `captions`), `renamed`, `missing`, `unknown_files`, `unreadable_sidecars`, `project`.
 *   **`POST /projects/open`**: `{"path": ...}` adds an existing project folder (moved, or forgotten) and syncs it. **`DELETE /projects/{uuid}`** forgets a project; its folder stays.
 
+### Experiments (`/experiments`)
+
+An experiment groups runs under a question, with notes, a status and a log (`<data>/experiments/<slug>/log.jsonl`). While one is active, every job queued gets `meta.experiment` and the run it makes records `experiment_uuid`.
+
+*   **`GET /experiments`**: `items` (`uuid`, `name`, `slug`, `question`, `notes`, `status` (`open`, `done`), `active`, `created`, `updated`, `source` (for imported ones: original `uuid`, `exported`, `gradient`), `runs`, `images`, `folder`), `active` (uuid or null), `root`.
+*   **`POST /experiments`**: `name`, `question`, `activate` (default true). Returns the experiment as `GET /experiments/{uuid}` does.
+*   **`GET /experiments/{uuid}`**: the experiment plus `run_list` (`run_uuid`, `run_type`, `status`, `start`, `end`, `images`, `model_id`, `quantization`, `prompt`) and `log` (the last 300 entries). Job entries have `job`, `kind`, `label`, `status`, `run_uuid`, `images`, `queued`, `waited_s`, `ran_s`, `model_id`, `quantization`, `error`, `request` (the payload without inline images) and `requeue`.
+*   **`PATCH /experiments/{uuid}`**: any of `name`, `question`, `notes`, `status`. Marking the active experiment `done` deactivates it.
+*   **`POST /experiments/{uuid}/activate`**, **`POST /experiments/deactivate`**: one active experiment at a time.
+*   **`POST /experiments/{uuid}/runs`**: `run_uuids` and/or `output_ids` (adds those images' runs). **`DELETE /experiments/{uuid}/runs/{run_uuid}`** takes a run out.
+*   **`GET /experiments/{uuid}/export?images=true`**: a zip with `experiment.json` (`format: "gradient-experiment"`, `version: 1`, `gradient`, `exported`, `images_included`, `experiment`, `runs` with `base_parameters` and `outputs`), `log.jsonl`, `results.csv` and, with images, `images/<run>/…` and other outputs under `runs/<run>/…`. A copy stays in the experiment's `exports/` folder.
+*   **`POST /experiments/import?activate=false`**: the zip as the request body (`Content-Type: application/zip`). Creates a new experiment (`source` set; the name gets "(imported)" if one with that name exists), copies its images into `<outputs>/imported/<slug>/` as gallery runs, and appends the original log (entries marked `imported`). Files outside the archive's folders are ignored; a zip from a newer format version is refused (`400`).
+*   **`POST /experiments/{uuid}/requeue`**: queues every logged job again (identical requests once), into this experiment. Returns `queued` (job ids) and `skipped` (jobs that needed an input image, or an unknown kind).
+*   **`DELETE /experiments/{uuid}`**: deletes the experiment; its runs and images stay, so does its folder.
+
+`GET /history/outputs` and `POST /projects/export` (`filter`) take `experiment` (uuid); `GET /history/facets` adds `experiments` (`uuid`, `name`, `count`).
+
 ### Lab (`/lab`)
 
 Research tools; see the [user guide](user_guide.md#lab) for what they measure. All take a `base_request` (a `Text2ImageRequest`) and return base64 PNG images. Each result is also saved to the gallery as a run (`run_type` `lab_taylor`, `lab_attention`, `lab_concept_attention` or `lab_token_ablation`; the run folder holds the image, the maps and `report.json`), and responses include `run_uuid`.

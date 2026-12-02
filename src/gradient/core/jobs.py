@@ -176,6 +176,8 @@ class JobQueue:
         self._loop_ref: asyncio.AbstractEventLoop | None = None
         self._persist: Callable[[Job], Awaitable[None]] | None = None
         self._finish_hooks: list[FinishHook] = []
+        #: meta every new job starts with (e.g. the active experiment); POST /queue meta wins
+        self.meta_defaults: Callable[[], dict[str, Any]] | None = None
 
     # ---- setup
     def register(self, kind: str, handler: Handler, summarize: Summarizer | None = None) -> None:
@@ -280,7 +282,7 @@ class JobQueue:
             payload=payload,
             label=label or kind,
             priority=priority,
-            meta=dict(meta or {}),
+            meta={**(self.meta_defaults() if self.meta_defaults else {}), **(meta or {})},
         )
         if wait:
             job.waiter = asyncio.get_running_loop().create_future()

@@ -32,6 +32,7 @@ from gradient.core.jobs import JobCancelled, check_cancelled
 from gradient.core.scheduling import progress_tracker, run_gpu_task
 from gradient.database.models import ExperimentRun, GeneratedOutput
 from gradient.database.session import get_db_session, update_run_status
+from gradient.gallery.experiments import current_experiment
 from gradient.gallery.metadata import output_fields, png_info
 
 from . import prompt_syntax, styles
@@ -441,6 +442,7 @@ async def _create_run(run_uuid: str, run_type: str, params: dict, start_time: fl
             run = ExperimentRun(
                 run_uuid=run_uuid,
                 run_type=run_type,
+                experiment_uuid=current_experiment(),
                 start_time=datetime.datetime.fromtimestamp(start_time, tz=datetime.UTC),
                 status="running",
                 base_parameters=params,

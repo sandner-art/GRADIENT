@@ -22,6 +22,7 @@ from sqlalchemy.orm import selectinload
 
 from gradient.database.models import ExperimentRun, GeneratedOutput, OutputTag
 from gradient.database.session import get_db_session
+from gradient.gallery.experiments import current_experiment
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,7 @@ async def open_run(group: str, model_id: str | None) -> tuple[str, int | None]:
                 run = ExperimentRun(
                     run_uuid=run_uuid,
                     run_type=RUN_TYPE,
+                    experiment_uuid=current_experiment(),
                     start_time=_now(),
                     status="running",
                     base_parameters={"group": group, "model_id": model_id},

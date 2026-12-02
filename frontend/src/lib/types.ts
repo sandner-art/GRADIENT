@@ -484,6 +484,8 @@ export interface GalleryFacets {
 	run_types: { run_type: string; count: number }[];
 	tags: { tag: string; count: number }[];
 	projects: { uuid: string; name: string; count: number }[];
+	/** experiments with images */
+	experiments?: { uuid: string; name: string; count: number }[];
 	total: number;
 	favorites: number;
 }
@@ -543,6 +545,8 @@ export interface GalleryFilter {
 	favorite?: boolean | null;
 	tag?: string | null;
 	project?: string | null;
+	/** experiment uuid */
+	experiment?: string | null;
 	sort?: 'newest' | 'oldest' | 'rating';
 }
 // --- Gallery --- ^^^

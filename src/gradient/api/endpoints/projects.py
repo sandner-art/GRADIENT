@@ -17,7 +17,7 @@ class ExportRequest(BaseModel):
     filter: dict[str, Any] | None = Field(
         default=None,
         description="Or: a gallery filter (run, model, run_type, q, min_rating, favorite, tag, "
-        "project); every matching image is exported",
+        "project, experiment); every matching image is exported",
     )
     project: str | None = Field(default=None, description="Add to this project (uuid)")
     name: str | None = Field(default=None, description="Name of a new project")
@@ -46,7 +46,17 @@ class ExportRequest(BaseModel):
         return self
 
 
-_FILTER_KEYS = {"run", "model", "run_type", "q", "min_rating", "favorite", "tag", "project"}
+_FILTER_KEYS = {
+    "run",
+    "model",
+    "run_type",
+    "q",
+    "min_rating",
+    "favorite",
+    "tag",
+    "project",
+    "experiment",
+}
 
 
 class SyncRequest(BaseModel):

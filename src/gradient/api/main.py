@@ -14,9 +14,10 @@ from gradient.core.jobs import job_queue
 from gradient.core.quiet import quiet_libraries
 from gradient.core.version import app_version
 from gradient.database.session import dispose_engine, init_db
-from gradient.gallery import sweeps
+from gradient.gallery import experiments, sweeps
 
 from . import websocket as websocket_endpoints
+from .endpoints import experiments as experiments_endpoints
 from .endpoints import generate as generate_endpoints
 from .endpoints import history as history_endpoints
 from .endpoints import lab as lab_endpoints
@@ -47,6 +48,12 @@ async def lifespan(app: FastAPI):
     register_job_kinds()
     job_queue.set_persistence(persist_job)
     job_queue.add_finish_hook(sweeps.on_job_finished)  # results folders of imported test sweeps
+    job_queue.add_finish_hook(experiments.on_job_finished)  # experiment logs
+    job_queue.meta_defaults = experiments.queue_meta  # new jobs join the active experiment
+    try:
+        await experiments.load_active()
+    except Exception as e:
+        logger.warning("Could not read the active experiment: %s", e)
     try:
         job_queue.restore(await load_recent_jobs())
     except Exception as e:
@@ -89,6 +96,7 @@ app.include_router(projects_endpoints.router, prefix="/api/v1", tags=["Projects"
 app.include_router(sweeps_endpoints.router, prefix="/api/v1", tags=["Test sweeps"])
 app.include_router(styles_endpoints.router, prefix="/api/v1", tags=["Styles"])
 app.include_router(pbr_endpoints.router, prefix="/api/v1", tags=["PBR maps"])
+app.include_router(experiments_endpoints.router, prefix="/api/v1", tags=["Experiments"])
 app.include_router(websocket_endpoints.router, tags=["WebSocket"])
 
 

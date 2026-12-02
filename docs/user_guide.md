@@ -31,6 +31,22 @@ Deleted images go to `<outputs>/.trash/<run>/`, not straight to the recycle bin;
 
 **Metadata.** Each PNG carries the full settings as JSON (`grad_parameters`) and an A1111-style `parameters` text (prompt, negative prompt, steps, sampler, CFG, seed, size, model, LoRAs). Image managers, taggers and other UIs that read A1111 metadata can show and search them.
 
+### Experiments
+
+An experiment collects the runs that answer one question ("Does Q5_K_M keep the detail of the full FLUX.3?"), with your notes and a log. Start one in the header (the *Experiment* button: a name, **Start**) or in Gallery → *Experiments* (with the question). While it is **active** (green in the header), every job you queue belongs to it: renders, XYZ grids, Lab tools, Explorer branches and jobs from ArtAgents. **Stop** ends that; jobs then belong to no experiment. Images made earlier join with **Add to experiment…** in the gallery's selection bar (or right-click a selection when one is active); a grid or Lab run joins as a whole.
+
+In Gallery → *Experiments*, **Details** shows:
+- **Notes and findings**, saved with *Save notes*;
+- **Job times by model**: per model and quantization, the jobs, images, the first job (it usually includes loading the model), the median of the others and the time per image. Compare the medians;
+- the **runs** (*show* opens a run's images, *remove* takes it out of the experiment; it stays in the gallery);
+- the **log**: created, activated, every finished job (status, images, run and wait time, errors), notes edited, exports and imports.
+
+*Show images* (or the *Experiment* filter in the Images view) shows its images, for rating, tagging, the viewer or *Export N…* to a project folder. **Mark done** closes it (and stops it collecting); done experiments are hidden until you tick *Show done*. **Delete** removes the experiment only: its runs and images stay in the gallery, its folder on disk.
+
+**Export with images** downloads a zip (also kept in the experiment's `exports/` folder) with `experiment.json`, `log.jsonl`, `results.csv` (one row per image, for a spreadsheet) and the images; *without images* leaves the images out. **Import a zip…** on another computer (or later) makes a new experiment with the notes, the log and the images, marked *imported*. **Queue again** queues its logged jobs here with the same requests and seeds (jobs that started from an input image are skipped), so you can compare the same experiment on another GPU, quantization or GRADIENT version. Logs and exports live in `<data>/experiments/<name>/`.
+
+A typical comparison: start *FLUX.3 Q5 vs full*, render your test prompts with fixed seeds at *Precision: auto*, then again with the Q5 GGUF and the Q8 GGUF (or one XYZ grid with a *quantization* axis), and open *Show images*: the same seeds side by side, with the timings in *Details*.
+
 ### Project folders: Kurator, ArtAgents, digiKam
 
 A project folder hands gallery images to other tools and takes their work back. **Export** in the gallery (in the bulk bar for selected images, or *Export N…* in the toolbar for everything the current filters show) copies the images into a folder, by default `data/projects/<name>`:
