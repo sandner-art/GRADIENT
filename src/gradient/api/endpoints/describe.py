@@ -12,9 +12,35 @@ from gradient.ai.describe import (
     describe,
     list_vision_models,
 )
+from gradient.ai.upsample import UpsampleRequest, UpsampleResponse, local_pups, upsample
 from gradient.core.scheduling import run_gpu_task
 
 router = APIRouter()
+
+
+@router.post(
+    "/prompts/upsample",
+    response_model=UpsampleResponse,
+    summary="A short request as a detailed prompt (FLUX.3's prompt upsampler or another model)",
+)
+async def handle_upsample(request: UpsampleRequest = Body(...)):
+    try:
+        if (request.backend or "local") == "local":
+            return await run_gpu_task(upsample, request)
+        return await asyncio.to_thread(upsample, request)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.get("/prompts/upsamplers", summary="Installed prompt upsamplers and the settings")
+async def handle_upsamplers():
+    from gradient.core.config import get_setting
+
+    return {
+        "local": await asyncio.to_thread(local_pups),
+        "backend": get_setting("upsample.backend", "local"),
+        "model": get_setting(f"upsample.{get_setting('upsample.backend', 'local')}_model", None),
+    }
 
 
 @router.get(

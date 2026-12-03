@@ -617,3 +617,71 @@ def build_tiny_clip(path: Path) -> Path:
     images = CLIPImageProcessor(size={"shortest_edge": 32}, crop_size={"height": 32, "width": 32})
     CLIPProcessor(image_processor=images, tokenizer=tokenizer).save_pretrained(path)
     return path
+
+
+def build_tiny_pup(path: Path, seed: int = 0) -> Path:
+    """A tiny random vision-language model laid out like FLUX.3's prompt upsampler: weights,
+    a tokenizer with a chat template, and system_prompts.json (t2i, i2i, *_bbox)."""
+    import json
+
+    import torch
+    from transformers import PreTrainedTokenizerFast, Qwen3VLConfig, Qwen3VLForConditionalGeneration
+
+    torch.manual_seed(seed)
+    vision = ["<|vision_start|>", "<|vision_end|>", "<|image_pad|>", "<|video_pad|>"]
+    specials = ["<|endoftext|>", "<|im_start|>", "<|im_end|>", "<unk>", *vision]
+    tok, vocab_size = _word_tokenizer(specials, eos=None)
+    tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=tok,
+        pad_token="<|endoftext|>",
+        eos_token="<|im_end|>",
+        unk_token="<unk>",
+        additional_special_tokens=["<|im_start|>", "<|im_end|>", *vision],
+    )
+    ids = {t: tokenizer.convert_tokens_to_ids(t) for t in vision}
+    model = Qwen3VLForConditionalGeneration(
+        Qwen3VLConfig(
+            text_config={
+                "vocab_size": vocab_size,
+                "hidden_size": 16,
+                "intermediate_size": 32,
+                "num_hidden_layers": 2,
+                "num_attention_heads": 2,
+                "num_key_value_heads": 1,
+                "head_dim": 8,
+                "max_position_embeddings": 4096,
+                "rope_scaling": {"rope_type": "default", "mrope_section": [2, 1, 1]},
+            },
+            vision_config={
+                "depth": 1,
+                "hidden_size": 16,
+                "intermediate_size": 32,
+                "num_heads": 2,
+                "out_hidden_size": 16,
+                "num_position_embeddings": 64,
+                "deepstack_visual_indexes": [],
+            },
+            image_token_id=ids["<|image_pad|>"],
+            video_token_id=ids["<|video_pad|>"],
+            vision_start_token_id=ids["<|vision_start|>"],
+            vision_end_token_id=ids["<|vision_end|>"],
+            tie_word_embeddings=True,
+        )
+    )
+    model.generation_config.eos_token_id = None  # random weights: always say something
+    path.mkdir(parents=True, exist_ok=True)
+    model.save_pretrained(str(path))
+    tokenizer.save_pretrained(str(path))
+    (path / "chat_template.jinja").write_text(QWEN_CHAT_TEMPLATE, encoding="utf-8")
+    (path / "system_prompts.json").write_text(
+        json.dumps(
+            {
+                "t2i": "You write detailed prompts for an image model. Output only the prompt.",
+                "i2i": "You write edit instructions.",
+                "t2i_bbox": "Boxes.",
+                "i2i_bbox": "Boxes and edits.",
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path

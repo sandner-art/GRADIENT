@@ -5,6 +5,7 @@
 	import SizeChips from '../shared/SizeChips.svelte';
 	import RegionsEditor from '../shared/RegionsEditor.svelte';
 	import DescribeButton from '../shared/DescribeButton.svelte';
+	import UpsampleButton from '../shared/UpsampleButton.svelte';
 	import { onMount } from 'svelte';
 	import type { Writable } from 'svelte/store';
 	import { get } from '#lib/apiClient.js';
@@ -399,6 +400,11 @@
 							label="✨ Describe the input"
 							image={() => $store.image_base64 ?? null}
 							ondescribed={(text) => set('prompt', text)}
+						/>
+					{:else if mode !== 'image'}
+						<UpsampleButton
+							prompt={$store.prompt ?? ''}
+							onupsampled={(text) => set('prompt', text)}
 						/>
 					{/if}
 				</div>

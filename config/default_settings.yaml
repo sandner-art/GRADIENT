@@ -121,3 +121,14 @@ describe:
   ollama_model: null
   openai_model: null
   local_model: null
+
+upsample:
+  # Prompt upsampling (FLUX.3's prompt upsampler, or any model given its system prompts):
+  # local (an installed upsampler in models/vision), ollama or openai (the URLs above).
+  backend: local
+  local_model: null   # null: the installed FLUX.3 prompt upsampler
+  ollama_model: null  # e.g. a GGUF of the upsampler pulled into Ollama
+  openai_model: null
+  # local: auto (8-bit when it doesn't fit the GPUs' free memory), none, 8bit or 4bit
+  quantization: auto
+  system_prompts_repo: black-forest-labs/flux-3-image-klein-pup

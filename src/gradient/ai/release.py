@@ -64,7 +64,7 @@ async def release(
     if "vision" in targets:
 
         def drop_vision() -> list[str]:
-            from gradient.ai import describe
+            from gradient.ai import describe, upsample
             from gradient.ai.lab import depth, detect
             from gradient.ai.pbr import marigold
 
@@ -75,6 +75,7 @@ async def release(
                 + depth.unload_depth_models()
                 + detect.unload_detectors()
                 + describe.unload_local()
+                + upsample.unload()
                 + marigold.unload()
             )
 

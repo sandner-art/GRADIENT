@@ -1527,6 +1527,31 @@ models:
     verified: false
     notes: "CreativeML Open RAIL++-M. Size is approximate (fp16). Trained on indoor scenes (InteriorVerse): materials of textures are a first guess."
 
+  - id: flux3-klein-pup
+    name: "FLUX.3 prompt upsampler (9B)"
+    type: vision
+    family: qwen3_5
+    source: huggingface
+    repo_id: black-forest-labs/flux-3-image-klein-pup
+    revision: main
+    files: null
+    allow_patterns: ["*.json", "*.safetensors", "*.jinja", "*.txt"]
+    ignore_patterns: null
+    variant: null
+    torch_dtype: bfloat16
+    gated: false
+    license: apache-2.0
+    size_gb: 18.8
+    min_vram_gb: 12
+    pipeline: AutoModelForImageTextToText
+    base_model_family: flux3
+    defaults: null
+    tags: [vision, upsample, prompt, flux3, image-text-to-text]
+    description: "Black Forest Labs' prompt upsampler for FLUX.3 Image [klein]: a Qwen3.5-9B fine-tune that turns a short request into a detailed prompt (Upsample next to the prompt; the prompt upsampler experiment)."
+    homepage: https://huggingface.co/black-forest-labs/flux-3-image-klein-pup
+    verified: false
+    notes: "Apache-2.0, 18.8 GB in bf16. On a 16 GB GPU it loads 8-bit (bitsandbytes) or spreads to the CPU; on two GPUs it spreads over both. Its system_prompts.json selects the mode (text-to-image here). GGUFs of it (e.g. unsloth/flux-3-image-klein-pup-GGUF) run in Ollama or LM Studio: set upsample.backend."
+
   - id: smolvlm2-2b
     name: "SmolVLM2 2.2B Instruct"
     type: vision

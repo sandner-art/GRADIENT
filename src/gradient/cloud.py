@@ -232,10 +232,11 @@ def download(
     model_type: str | None = None,
     without_denoiser: bool = False,
     every: float = 10,
+    **extra: Any,
 ) -> dict[str, Any]:
     """Download a model (a catalog id, or a Hub repo / files of it) and wait for it; the
     job's "model" is the installed name (a catalog download keeps the repo's name)."""
-    body: dict[str, Any] = {"without_denoiser": without_denoiser}
+    body: dict[str, Any] = {"without_denoiser": without_denoiser, **extra}  # e.g. allow_patterns
     for key, value in (
         ("catalog_id", catalog_id),
         ("repo_id", repo_id),
@@ -259,6 +260,33 @@ def download(
     job["model"] = Path(job.get("target_path") or "").name
     print(f"Downloaded {job['name']} as {job['model']}")
     return job
+
+
+def smoke(client: Gradient, model: str, size: int = 512, steps: int = 4, **params: Any) -> dict:
+    """One quick render to see that a model works on this GPU: a black or flat image is what
+    fp16 overflow looks like (FLUX-type models on GPUs without bf16, e.g. T4s)."""
+    import base64
+    import io
+
+    t = time.time()
+    r = client.render(model_id=model, prompt="a red apple on a wooden table", width=size,
+                      height=size, num_inference_steps=steps, seed=1, **params)  # fmt: skip
+    image = r["images"][0]
+    out: dict[str, Any] = {"model": model, "seconds": round(time.time() - t, 1), "ok": True}
+    try:
+        from PIL import Image, ImageStat
+
+        img = Image.open(io.BytesIO(base64.b64decode(image["image_base64"]))).convert("L")
+        stat = ImageStat.Stat(img)
+        out["mean"], out["std"] = round(stat.mean[0], 1), round(stat.stddev[0], 1)
+        out["ok"] = stat.stddev[0] > 3 and stat.mean[0] > 3
+    except ImportError:
+        pass
+    p = image.get("parameters") or {}
+    out["dtype"], out["memory_mode"] = p.get("dtype"), p.get("memory_mode")
+    note = "" if out["ok"] else "  ← black or flat: try another precision (e.g. gguf or 8-bit)"
+    print(f"{model}: {out['seconds']} s, {out.get('dtype')}, {out.get('memory_mode')}{note}")
+    return out
 
 
 def run(
