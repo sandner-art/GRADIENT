@@ -1,6 +1,7 @@
 # Citation metadata: GitHub's "Cite this repository" and Zenodo's record for each release
 # (the Zenodo GitHub integration archives every GitHub release with a DOI). Keep `version`
 # and `date-released` in step with pyproject.toml at each release (tests/test_citation.py).
+# `doi` is the concept DOI: it cites all versions and resolves to the latest.
 cff-version: 1.2.0
 message: "If you use GRADIENT in your research or art, please cite it as below."
 type: software
@@ -15,7 +16,13 @@ abstract: >-
 authors:
   - given-names: Daniel
     family-names: Sandner
+    orcid: "https://orcid.org/0000-0002-1041-814X"
     website: "https://sandner.art"
+doi: 10.5281/zenodo.24784449
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.24784449
+    description: "Concept DOI: all versions of GRADIENT on Zenodo"
 repository-code: "https://github.com/sandner-art/gradient"
 url: "https://github.com/sandner-art/gradient"
 license: Apache-2.0

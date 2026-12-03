@@ -87,6 +87,26 @@ INJECTION_PRESETS = {
 }
 
 
+def preset_pattern(unet: torch.nn.Module, name: str) -> str | None:
+    """The layers an injection preset names, found by the UNet's structure rather than by
+    SDXL's block numbers: style is the second attention of the first up block with
+    cross-attention, layout the second attention of the deepest down block with it (the first
+    when a block has one). In SDXL these are exactly InstantStyle's blocks; in SD 1.5, whose first
+    up block has no attention, style resolves to up_blocks.1.attentions.1. None for a name that
+    is not a preset, or a UNet without such a block."""
+    if name not in INJECTION_PRESETS:
+        return None
+    kind = "up_blocks" if name.endswith("style") else "down_blocks"
+    blocks = list(enumerate(getattr(unet, kind, None) or []))
+    if kind == "down_blocks":
+        blocks.reverse()
+    for i, block in blocks:
+        attentions = getattr(block, "attentions", None) or []
+        if any(m.endswith("attn2") for a in attentions for m, _ in a.named_modules()):
+            return f"{kind}.{i}.attentions.{min(1, len(attentions) - 1)}.*attn2"
+    return None
+
+
 def match_layers(pipe, pattern: str) -> list[tuple[str, torch.nn.Module]]:
     patterns = [p.strip() for p in pattern.split(",") if p.strip()]
     found = [
@@ -272,7 +292,16 @@ class ModulationController(Probe):
             raise ValueError(f"prompt_injection lanes: {e}") from e
         empty = encoder.encode("").embeds  # one empty chunk, to pad shorter sequences
         for lane in lanes:
-            pattern = INJECTION_PRESETS.get(lane.targets, lane.targets)
+            pattern = preset_pattern(pipe.unet, lane.targets) or INJECTION_PRESETS.get(
+                lane.targets, lane.targets
+            )
+            sdxl = INJECTION_PRESETS.get(lane.targets)
+            if sdxl and pattern != sdxl:
+                self.notes.append(
+                    f"{lane.targets} is SDXL's {sdxl.split('.*')[0]}; in this model it targets "
+                    f"{pattern.split('.*')[0]}, the block in the same place (InstantStyle measured "
+                    "the roles in SDXL)"
+                )
             modules = [
                 (name, module)
                 for name, module in match_layers(pipe, pattern)

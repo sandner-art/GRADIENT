@@ -2,8 +2,9 @@
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![CI](https://github.com/sandner-art/gradient/actions/workflows/python-app.yml/badge.svg)](https://github.com/sandner-art/gradient/actions/workflows/python-app.yml)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24784449.svg)](https://doi.org/10.5281/zenodo.24784449)
 
-**Author:** Daniel Sandner
+**Author:** Daniel Sandner ([ORCID 0000-0002-1041-814X](https://orcid.org/0000-0002-1041-814X))
 
 > GRADIENT: Generative Research & Architectural Diffusion Interactive Exploration Navigation Toolkit
 
@@ -213,7 +214,7 @@ This project is licensed under the Apache License, Version 2.0. See the `LICENSE
 
 ## Citation
 
-`CITATION.cff` holds the citation metadata: GitHub shows it as *Cite this repository* (APA and BibTeX), and Zenodo archives every GitHub release with a DOI (cite the release's DOI for the exact version you used).
+GRADIENT is archived on Zenodo. The DOI [10.5281/zenodo.24784449](https://doi.org/10.5281/zenodo.24784449) cites all versions and resolves to the latest; each release also has its own DOI, listed on that page (cite it for the exact version you used). `CITATION.cff` holds the citation metadata, which GitHub shows as *Cite this repository* (APA and BibTeX).
 
 ```bibtex
 @software{Sandner_GRADIENT,
@@ -221,6 +222,8 @@ This project is licensed under the Apache License, Version 2.0. See the `LICENSE
   title = {{GRADIENT: Generative Research \& Architectural Diffusion Interactive Exploration Navigation Toolkit}},
   year = {2026},
   version = {0.12.0},
-  url = {https://github.com/sandner-art/gradient}
+  publisher = {Zenodo},
+  doi = {10.5281/zenodo.24784449},
+  url = {https://doi.org/10.5281/zenodo.24784449}
 }
 ```

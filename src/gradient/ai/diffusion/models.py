@@ -52,7 +52,8 @@ class ModulationLane(BaseModel):
         description=(
             "attention_scale and prompt_injection lanes: glob over attention layer names, e.g. "
             "'up_blocks.*attn2' or 'transformer_blocks.1?.attn'; prompt_injection also takes "
-            "the presets 'sdxl-style' and 'sdxl-layout'"
+            "the presets 'sdxl-style' and 'sdxl-layout' (InstantStyle's SDXL blocks, found by "
+            "position in other UNets)"
         ),
     )
     lora_index: int | None = Field(

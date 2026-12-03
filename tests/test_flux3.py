@@ -63,28 +63,40 @@ def test_steps_reach_probes_and_the_preview(tiny_flux3):
     req = Text2ImageRequest(model_id=tiny_flux3, **{**BASE, "num_inference_steps": 4})
     generate_images(req, probes=[rec])
     assert [s for s, _ in rec.steps] == [0, 1, 2, 3]
-    assert rec.steps[0][1] == (1, 256, 16)  # packed 2x2 patches of the 4-channel latents
-
     pipe, _ = get_pipeline(tiny_flux3)
+    packed, side, tokens = _layout(pipe, 64)
+    assert rec.steps[0][1] == (1, tokens, packed)  # packed 2x2 patches of the latents
+
     projection = preview.fit_projection(pipe)
-    assert projection is not None and projection[0].shape == (4, 3)
+    assert projection is not None and projection[0].shape == (packed // 4, 3)
     live = preview.LivePreview(64, 64)
-    grid = live._latents(pipe, torch.randn(1, 256, 16))
-    assert grid.shape == (1, 4, 32, 32)
-    assert preview.to_rgb(grid[0], projection).shape == (32, 32, 3)
+    grid = live._latents(pipe, torch.randn(1, tokens, packed))
+    assert grid.shape == (1, packed // 4, side, side)
+    assert preview.to_rgb(grid[0], projection).shape == (side, side, 3)
+
+
+def _layout(pipe, size: int) -> tuple[int, int, int]:
+    """Read from the loaded model: channels per packed token (latent channels x 2 x 2), the latent
+    grid's side for a `size` px square, and the token count."""
+    packed = pipe.transformer.config.in_channels
+    side = size // pipe.vae_scale_factor
+    return packed, side, (side // 2) ** 2
 
 
 def test_pack_inverts_unpack(tiny_flux3):
     from gradient.ai.diffusion.loading import get_pipeline
 
     pipe, _ = get_pipeline(tiny_flux3)
-    tokens = torch.randn(2, 256, 16)
+    packed, side, count = _layout(pipe, 64)
+    tokens = torch.randn(2, count, packed)
     grid = pipe._unpack_latents(tokens, 64, 64, pipe.vae_scale_factor)
+    assert grid.shape == (2, packed // 4, side, side)
     back = pipe._pack_latents(grid, *grid.shape)
     assert torch.allclose(back, tokens, atol=1e-5)
     # an even shift of the grid is a shift of whole tokens
     rolled = pipe._pack_latents(torch.roll(grid, (2, 4), (2, 3)), *grid.shape)
-    expect = torch.roll(tokens.reshape(2, 16, 16, 16), (1, 2), (1, 2)).reshape(2, 256, 16)
+    as_grid = tokens.reshape(2, side // 2, side // 2, packed)
+    expect = torch.roll(as_grid, (1, 2), (1, 2)).reshape(2, count, packed)
     assert torch.allclose(rolled, expect, atol=1e-5)
 
 
@@ -135,7 +147,9 @@ def test_listed_and_downloaded_as_a_diffusers_model(tiny_flux3):
 
 
 def _write_gguf(model_dir, target):
-    """The tiny FLUX.3 transformer as a GGUF file (Q8_0 where the shapes allow)."""
+    """The tiny FLUX.3 transformer as a GGUF file laid out like the published ones: every
+    weight matrix quantized (Q8_0 where the shapes allow, BF16 otherwise), only 1-D tensors F32.
+    No floating weight is left outside the norms FLUX.3 keeps in fp32."""
     import pytest
 
     gguf = pytest.importorskip("gguf")
@@ -146,8 +160,10 @@ def _write_gguf(model_dir, target):
     w = gguf.GGUFWriter(str(target), arch="flux3")
     for k, v in transformer.state_dict().items():
         a = v.float().numpy()
-        if a.ndim >= 2 and a.shape[-1] % 32 == 0:
+        if a.ndim >= 2:
             q = gguf.GGMLQuantizationType.Q8_0
+            if a.shape[-1] % 32:
+                q = gguf.GGMLQuantizationType.BF16
             w.add_tensor(k, gguf.quants.quantize(a, q), raw_dtype=q)
         else:
             w.add_tensor(k, a.astype(np.float32))
@@ -180,6 +196,22 @@ def test_quantized_flux3(client, tiny_flux3, workspace):
     assert sizes["torchao-int8"][0] < t_full and sizes["torchao-int8"][1] == te_full
     assert sizes["torchao-int8+text"][1] < te_full  # +text quantizes the Qwen3-VL encoder
     assert sizes["gguf:tiny-flux3-Q8_0.gguf"][0] < t_full
+    # every matrix is packed in uint8, yet the model reports (and the blocks cast to) its compute dtype
+    from diffusers import Flux3Transformer2DModel
+
+    pipe, _ = get_pipeline(tiny_flux3, quantization="gguf:tiny-flux3-Q8_0.gguf")
+    t = pipe.transformer
+    assert not any(
+        p.is_floating_point()
+        for n, p in t.named_parameters()
+        if not any(m in n for m in Flux3Transformer2DModel._keep_in_fp32_modules)
+    )
+    assert t.dtype.is_floating_point
+    assert isinstance(t, Flux3Transformer2DModel) and type(t).__name__ == "Flux3Transformer2DModel"
+    assert (
+        quant.report_compute_dtype(t, t.dtype) is t
+        and type(t).__mro__[1] is Flux3Transformer2DModel
+    )
     # a GGUF made for another family is refused before loading
     other = quant.fit_problem(quant.parse("gguf:tiny-flux3-Q8_0.gguf"), "flux2")
     assert other and "FLUX.3" in other

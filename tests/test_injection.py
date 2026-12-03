@@ -37,12 +37,20 @@ def test_injection_changes_only_while_active(tiny_sdxl):
     assert np.abs(zero - plain).max() <= 1
 
 
+def _first_cross_up_block(model) -> str:
+    """Read from the model: real SD 1.5's first up block has no attention, the tiny one's has."""
+    from gradient.ai.diffusion.loading import get_pipeline
+
+    pipe, _ = get_pipeline(model)
+    i = next(i for i, b in enumerate(pipe.unet.up_blocks) if getattr(b, "attentions", None))
+    return f"up_blocks.{i}.attentions.{len(pipe.unet.up_blocks[i].attentions) - 1}*"
+
+
 def test_injecting_the_same_prompt_changes_nothing(tiny_sd):
     plain, _ = _render(tiny_sd, "a red dog")
-    same, params = _render(
-        tiny_sd, "a red dog", [lane(prompt="a red dog", targets="up_blocks.0.attentions.1*")]
-    )
-    assert params["prompt_injection_layers"] == {"up_blocks.0.attentions.1*": 1}
+    block = _first_cross_up_block(tiny_sd)
+    same, params = _render(tiny_sd, "a red dog", [lane(prompt="a red dog", targets=block)])
+    assert params["prompt_injection_layers"] == {block: 1}
     assert np.abs(same - plain).max() <= 1
     other, _ = _render(
         tiny_sd, "a red dog", [lane(prompt="a long green lizard", targets="up_blocks.*")]
@@ -55,8 +63,10 @@ def test_injection_errors(tiny_sd, tiny_flux):
 
     with pytest.raises(ValueError, match="need targets"):
         ModulationLane(type="prompt_injection", prompt="x")
-    with pytest.raises(ValueError, match="matches no cross-attention|No attention layers"):
-        _render(tiny_sd, "a dog", [lane(targets="down_blocks.2.attentions.1.*attn2")])
+    with pytest.raises(ValueError, match="matches no cross-attention"):
+        _render(tiny_sd, "a dog", [lane(targets="*attn1")])  # self-attention only
+    with pytest.raises(ValueError, match="No attention layers"):
+        _render(tiny_sd, "a dog", [lane(targets="down_blocks.99.*")])
     with pytest.raises(ValueError, match="UNet model"):
         _render(tiny_flux, "a dog", [lane()], guidance_scale=1.0)
 
@@ -82,3 +92,51 @@ def test_style_blocks_position(tiny_sdxl, tiny_sd, style_file):
     _, sd = _render(tiny_sd, "a red dog", styles=["Ink"], style_position="blocks")
     assert sd["style_blocks_applied"] is False
     assert sd["styled_prompt"] == "a red dog, ink wash of, sepia"  # placed after the prompt
+
+
+def _unet(down, up):
+    from diffusers import UNet2DConditionModel
+
+    return UNet2DConditionModel(
+        block_out_channels=(4,) * len(down),
+        layers_per_block=2,
+        sample_size=16,
+        down_block_types=down,
+        up_block_types=up,
+        cross_attention_dim=8,
+        attention_head_dim=2,
+        norm_num_groups=2,
+    )
+
+
+def test_presets_follow_the_unet_structure(tiny_sd, tiny_sdxl):
+    from gradient.ai.lab.probes import INJECTION_PRESETS, preset_pattern
+
+    # SDXL's layout: InstantStyle's blocks exactly
+    sdxl = _unet(
+        ("DownBlock2D", "CrossAttnDownBlock2D", "CrossAttnDownBlock2D"),
+        ("CrossAttnUpBlock2D", "CrossAttnUpBlock2D", "UpBlock2D"),
+    )
+    for name, pattern in INJECTION_PRESETS.items():
+        assert preset_pattern(sdxl, name) == pattern
+    # SD 1.5's layout: the first up block has no attention, the last down block neither
+    sd15 = _unet(
+        ("CrossAttnDownBlock2D",) * 3 + ("DownBlock2D",),
+        ("UpBlock2D",) + ("CrossAttnUpBlock2D",) * 3,
+    )
+    assert preset_pattern(sd15, "sdxl-style") == "up_blocks.1.attentions.1.*attn2"
+    assert preset_pattern(sd15, "sdxl-layout") == "down_blocks.2.attentions.1.*attn2"
+    assert preset_pattern(sd15, "up_blocks.*") is None  # a pattern, not a preset
+
+    # the tiny models have two levels: the style block sits where SDXL's does, the layout block
+    # (the deepest down block with cross-attention, one attention) does not, and the report says so
+    for model in (tiny_sd, tiny_sdxl):
+        _, style = _render(model, "a red dog", [lane()])
+        assert style["prompt_injection_layers"] == {"sdxl-style": 1}
+        assert "modulation_notes" not in style
+        _, layout = _render(model, "a red dog", [lane(targets="sdxl-layout")])
+        assert layout["prompt_injection_layers"] == {"sdxl-layout": 1}
+        assert any(
+            "SDXL's down_blocks.2.attentions.1" in n and "down_blocks.1.attentions.0" in n
+            for n in layout["modulation_notes"]
+        )

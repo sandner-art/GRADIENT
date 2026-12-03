@@ -427,7 +427,7 @@ def load_gguf_denoiser(spec: QuantSpec, load_path: str, components, dtype: torch
     cls = getattr(diffusers, cls_name)
     logger.info("Loading %s from %s (GGUF)", cls_name, path.name)
     try:
-        return cls.from_single_file(
+        model = cls.from_single_file(
             str(path),
             quantization_config=GGUFQuantizationConfig(compute_dtype=dtype),
             config=load_path,
@@ -439,6 +439,35 @@ def load_gguf_denoiser(spec: QuantSpec, load_path: str, components, dtype: torch
             f"{path.name} doesn't fit this model's {cls_name} ({e}). Pick the GGUF made for "
             "this model (same family and size)."
         ) from e
+    return report_compute_dtype(model, dtype)
+
+
+def report_compute_dtype(model, dtype: torch.dtype):
+    """Make a GGUF model's ``.dtype`` the dtype it computes in.
+
+    GGUF weights stay packed in uint8 and are unpacked per layer. diffusers' ``.dtype`` takes the
+    first floating weight outside ``_keep_in_fp32_modules``, so a model whose only floating weights
+    are kept-in-fp32 norms (FLUX.3, when every matrix is quantized) reports ``torch.uint8``, and
+    pipelines that cast latents to ``transformer.dtype`` (the modular FLUX.3 blocks) then fail with
+    "expected m1 and m2 to have the same dtype". The class is swapped for a subclass under the same
+    name and module, so diffusers still sees the original class.
+    """
+    base = type(model)
+    if getattr(base, "_gradient_compute_dtype", None) == dtype:
+        return model
+    if getattr(base, "_gradient_compute_dtype", None) is not None:
+        base = base.__mro__[1]
+    model.__class__ = type(
+        base.__name__,
+        (base,),
+        {
+            "__module__": base.__module__,
+            "__qualname__": base.__qualname__,
+            "_gradient_compute_dtype": dtype,
+            "dtype": property(lambda self: type(self)._gradient_compute_dtype),
+        },
+    )
+    return model
 
 
 def quantize_in_place(pipe, spec: QuantSpec) -> None:

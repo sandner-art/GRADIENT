@@ -38,7 +38,14 @@
 ### GGUF files
 - A model downloaded **For GGUF** says so under Precision while no GGUF for it is there (it rendered nothing and the error pointed to an empty list). **Get a GGUF…** under Precision lists the GGUF files the catalog knows for it (FLUX.3 Image [klein] and base: unsloth's conversions, about 3.3 GB at Q3 to 6.1 GB at Q8_0) with their sizes and downloads one; the list re-reads when you open Precision again.
 - GGUFs (and other single files) in **sub-folders** of a GRADIENT checkpoints folder are found (`flux3/x.gguf`), and can be deleted from the Models tab.
+- **FLUX.3 GGUFs rendered nothing** (*expected m1 and m2 to have the same dtype, but got: unsigned char != c10::BFloat16*): with every weight matrix quantized, as in the published files, the transformer reported `uint8` as its dtype (diffusers skips the norms it keeps in fp32 when it looks for one) and the modular FLUX.3 blocks cast the latents to it. A GGUF denoiser now reports its compute dtype. The tests' GGUF is laid out like the published ones.
 - Catalog entries can name `gguf_repos`; `GET /system/quantization` returns `needs_gguf` and `gguf_repos`; `GET /models/hf-files?repo_id=` lists a repo's files of a type with sizes.
+
+### Step counting, layers and citation
+- **Probes, progress and scheduled guidance count the pipeline's real calls**, read from its sampler's timesteps: PNDM (SD 1.5's default) runs steps + 1, Heun and KDPM2 2 × steps − 1, and image-to-image the tail its strength leaves. They assumed one call per step of the full schedule: a guidance schedule reached its end one call early on PNDM and halfway through on Heun, on image-to-image only its first part ran, and probes saw more steps than they were told of.
+- The **`sdxl-style` and `sdxl-layout` injection presets** find their blocks by the UNet's structure (the first up block with cross-attention, the deepest down block with it). SDXL is unchanged; in SD 1.5, whose first up block has no attention, `sdxl-style` now targets `up_blocks.1.attentions.1` (it matched no layer), and the run's notes name the block used.
+- Tests read latent sizes, channel counts and block layout from the loaded model; the seamless-tiling test shifts by whole multiples of the UNet's downsampling (8 latent pixels in SD 1.5).
+- **Citation**: the Zenodo DOI for all versions, [10.5281/zenodo.24784449](https://doi.org/10.5281/zenodo.24784449), and the author's ORCID are in `CITATION.cff` and the README (badge and BibTeX).
 
 ### Install
 - The installers add **torchvision** matching the installed torch (transformers' fast image processors; it is skipped when the index has none for that torch).

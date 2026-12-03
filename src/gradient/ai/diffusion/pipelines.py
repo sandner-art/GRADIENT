@@ -209,7 +209,7 @@ def _encode_png(img: Image.Image, params: dict | None = None) -> str:
 
 
 def _steps_run(request: DiffusionTaskBase, task: str, strength: float | None) -> int:
-    """Denoising steps the pipeline will run (image-to-image runs `strength` of them)."""
+    """Denoising steps asked for (image-to-image runs `strength` of them): one call per step."""
     steps = max(
         1,
         (len(request.custom_sigmas) - 1) if request.custom_sigmas else request.num_inference_steps,
@@ -217,6 +217,40 @@ def _steps_run(request: DiffusionTaskBase, task: str, strength: float | None) ->
     if task == "image2image" and strength is not None:
         return max(1, int(steps * strength))
     return steps
+
+
+def callback_steps(pipe, request: DiffusionTaskBase, task: str, strength: float | None) -> int:
+    """How many times the pipeline will call `callback_on_step_end`: one call per timestep of its
+    scheduler, which is not always one per step. PNDM runs steps + 1 with SD 1.5's config (more
+    with its Runge-Kutta warm-up on); Heun and KDPM2 evaluate twice per step (2 x steps - 1).
+    The scheduler is copied and set as the pipeline sets it, then image-to-image keeps the tail
+    its `strength` asks for, as diffusers' `get_timesteps` does. Falls back to the steps asked
+    for."""
+    fallback = _steps_run(request, task, strength)
+    scheduler = getattr(pipe, "scheduler", None)
+    if scheduler is None or not callable(getattr(scheduler, "set_timesteps", None)):
+        return fallback
+    try:
+        import copy
+
+        sched = copy.deepcopy(scheduler)
+        accepts = inspect.signature(sched.set_timesteps).parameters
+        args: dict[str, Any] = {"device": "cpu"} if "device" in accepts else {}
+        if "mu" in accepts:
+            args["mu"] = 1.0  # dynamic shifting moves the timesteps, not their number
+        if request.custom_sigmas:
+            sched.set_timesteps(sigmas=list(request.custom_sigmas), **args)
+        else:
+            sched.set_timesteps(request.num_inference_steps, **args)
+        count = len(sched.timesteps)
+        if task == "image2image" and strength is not None:
+            asked = count if request.custom_sigmas else request.num_inference_steps
+            t_start = max(asked - min(int(asked * strength), asked), 0)
+            count -= t_start * int(getattr(sched, "order", 1) or 1)
+    except Exception as e:  # a scheduler that can't be set this way: count the steps asked for
+        logger.debug("Counting %s's timesteps failed: %s", type(scheduler).__name__, e)
+        return fallback
+    return max(1, count)
 
 
 @dataclass
@@ -371,11 +405,9 @@ def generate_images(
         kwargs["sigmas"] = list(request.custom_sigmas)
         params["custom_sigmas_applied"] = True
 
-    # Guidance (constant or scheduled)
-    est_steps = max(
-        1,
-        (len(request.custom_sigmas) - 1) if request.custom_sigmas else request.num_inference_steps,
-    )
+    # Guidance (constant or scheduled), over the timesteps the scheduler will run
+    applies_strength = task == "image2image" and "strength" in call_params
+    est_steps = callback_steps(pipe, request, task, strength if applies_strength else None)
     schedule = parse_guidance_schedule(request.guidance_scale, est_steps)
     # Qwen-Image style pipelines run real CFG through `true_cfg_scale` (needs a negative prompt);
     # their `guidance_scale` only exists for guidance-distilled variants.
@@ -431,7 +463,7 @@ def generate_images(
             prompt,
             negative_prompt,
             request.prompt_syntax,
-            _steps_run(request, task, strength),
+            est_steps,
         )
     if syntax_probe is not None:
         all_probes.append(syntax_probe)
@@ -500,7 +532,7 @@ def generate_images(
             kwargs.pop("negative_prompt", None)
 
     kwargs = {k: v for k, v in kwargs.items() if k in call_params or k == "callback_on_step_end"}
-    probe_steps = _steps_run(request, task, strength)
+    probe_steps = est_steps
 
     vae = getattr(pipe, "vae", None)
     if vae is not None and hasattr(vae, "enable_tiling"):
