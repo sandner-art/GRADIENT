@@ -319,6 +319,11 @@ def test_precision_says_a_for_gguf_model_needs_one(client, tiny_flux3, workspace
         info = client.get("/api/v1/system/quantization", params={"model_id": lean.name}).json()
         assert info["needs_gguf"] is True
         assert info["gguf_repos"] == ["unsloth/flux-3-image-klein-GGUF"]
+        # the catalog card keeps Download: the For GGUF copy isn't the full model
+        card = next(
+            e for e in client.get("/api/v1/models/catalog").json() if e["id"] == "flux3-klein"
+        )
+        assert card["installed_for_gguf"] is True and card["installed"] is False
         manifest.set_entry(key, {"denoiser_weights": False})  # added by hand: by its family
         info = client.get("/api/v1/system/quantization", params={"model_id": lean.name}).json()
         assert "unsloth/flux-3-image-klein-base-GGUF" in info["gguf_repos"]

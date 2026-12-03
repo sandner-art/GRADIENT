@@ -519,6 +519,9 @@ def _unload_entry(key: str, release: bool = True) -> None:
     del entry
     gc.collect()
     empty_cache()
+    from gradient.ai.release import trim_host_memory
+
+    trim_host_memory()  # offloaded weights were in RAM
     if release:
         resource_manager.release(key)
 

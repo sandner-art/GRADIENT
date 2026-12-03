@@ -67,6 +67,7 @@ class CatalogEntryView(CatalogEntry):
 
     installed: bool = False
     installed_path: str | None = None
+    installed_for_gguf: bool = False  # its For GGUF copy (no denoiser weights) is downloaded
 
 
 class LocalModel(BaseModel):
@@ -123,6 +124,7 @@ class DownloadRequest(BaseModel):
 
 class DownloadJob(BaseModel):
     id: str
+    kind: Literal["download", "move"] = "download"  # a move: an installed model to another folder
     status: JobStatus = "queued"
     name: str
     model_type: ModelType | None = None

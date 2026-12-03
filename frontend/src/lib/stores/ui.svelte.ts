@@ -3,7 +3,7 @@
 // "use these settings" from the gallery into the render forms.
 
 import type { GalleryFilter, ImageToImageRequest, Text2ImageRequest } from '#lib/types.js';
-import { baseProblem, baseRequest, lab } from '#lib/lab/labState.svelte.js';
+import { baseRequest, lab } from '#lib/lab/labState.svelte.js';
 import {
 	explore,
 	loadImage,
@@ -154,6 +154,16 @@ export function useSettings(params: Record<string, unknown>, keepSeed: boolean) 
 
 /** Copy generation settings into the Lab's shared settings and open the Lab. */
 export function sendToLab(params: Record<string, unknown>) {
+	const notes = setLabSettings(params);
+	goTo('lab');
+	notify(`Settings loaded into the Lab${notes.length ? ` (${notes.join('; ')})` : ''}`, 'success');
+}
+
+/**
+ * Generation settings as the Lab's shared settings (what its panel shows and its tools use);
+ * returns notes on what the Lab can't carry.
+ */
+export function setLabSettings(params: Record<string, unknown> | Text2ImageRequest): string[] {
 	const p = params as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 	const notes: string[] = [];
 	const loras = (p.loras ?? []) as { name: string; weight?: number | null }[];
@@ -178,8 +188,15 @@ export function sendToLab(params: Record<string, unknown>) {
 		lora: loras[0]?.name ?? null,
 		lora_weight: loras[0]?.weight ?? 1
 	});
-	goTo('lab');
-	notify(`Settings loaded into the Lab${notes.length ? ` (${notes.join('; ')})` : ''}`, 'success');
+	return notes;
+}
+
+/** Settings from another app's image: its model and add-on names are its own (samplers are
+ * translated when read). */
+export function foreignSettings(params: Record<string, unknown>): Record<string, unknown> {
+	const out = { ...params };
+	for (const key of ['model_id', 'vae_id', 'loras', 'embeddings', 'quantization']) delete out[key];
+	return out;
 }
 
 /**
@@ -198,6 +215,7 @@ export function exploreImage(params: Record<string, unknown>, source: string, im
 		notify(problem, 'error');
 		return;
 	}
+	if (explore.session) setLabSettings(explore.session.base_request);
 	lab.tool = 'explore';
 	goTo('lab');
 	void loadImage();
@@ -238,17 +256,25 @@ export async function explorePicture(
 		const saved = requestFromParams(params);
 		let request = saved;
 		if (!saved.model_id || !saved.prompt) {
-			const problem = baseProblem();
+			// the picture's own settings (a prompt, steps, CFG...) over the Lab's model and the rest
+			const known = Object.fromEntries(
+				Object.entries(saved).filter(([, v]) => v !== null && v !== undefined && v !== '')
+			);
+			request = { ...baseRequest(), ...known } as Text2ImageRequest;
+			const problem = !request.model_id
+				? 'Pick a model in the Lab first.'
+				: !request.prompt?.trim()
+					? 'The prompt is empty.'
+					: null;
 			if (problem) {
 				notify(`${problem} The Lab's model and prompt guide the new parts.`, 'error');
 				return;
 			}
-			// a prompt alone (e.g. a description) goes with the Lab's model
-			request = saved.prompt ? { ...baseRequest(), prompt: saved.prompt } : baseRequest();
 		}
 		const dataUrl = await toDataUrl(imageUrl);
 		const { width, height } = await imageSize(dataUrl);
 		openPicture(dataUrl, width, height, request, source);
+		if (explore.session) setLabSettings(explore.session.base_request);
 		if (depth) explore.depth = { image: await toDataUrl(depth.url), label: depth.label };
 	} catch (e) {
 		notify(apiErrorMessage(e), 'error');

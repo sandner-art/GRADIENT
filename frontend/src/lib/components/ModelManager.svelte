@@ -214,6 +214,34 @@
 		await refreshJobs();
 	}
 
+	const norm = (p: string) => p.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+	/** the model folder a model is in (the longest folder path that contains it) */
+	function folderOf(m: LocalModel) {
+		const path = norm(m.path);
+		return (storage?.search_dirs ?? [])
+			.filter((d) => path.startsWith(norm(d.path) + '/'))
+			.sort((a, b) => b.path.length - a.path.length)[0];
+	}
+	/** other GRADIENT-layout folders a model can move to */
+	function moveTargets(m: LocalModel) {
+		const from = folderOf(m);
+		if (!from || (from.layout ?? 'gradient') !== 'gradient') return [];
+		return (storage?.search_dirs ?? []).filter(
+			(d) => d.exists && (d.layout ?? 'gradient') === 'gradient' && norm(d.path) !== norm(from.path)
+		);
+	}
+	let moving = $state<string | null>(null); // path of the model whose Move… is open
+	let moveTo = $state('');
+	async function moveLocal(model: LocalModel) {
+		try {
+			await post('/models/move', { model_type: model.type, name: model.name, to: moveTo });
+			moving = null;
+			await refreshJobs();
+		} catch (e) {
+			error = describeError(e);
+		}
+	}
+
 	async function removeLocal(model: LocalModel) {
 		if (!confirm(`Delete ${model.name} (${formatBytes(model.size_bytes)}) from disk?`)) return;
 		try {
@@ -272,7 +300,9 @@
 			class="rounded-lg border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-800"
 		>
 			<div class="mb-3 flex items-center justify-between">
-				<h3 class="text-lg font-semibold">Downloads</h3>
+				<h3 class="text-lg font-semibold">
+					{jobs.some((j) => j.kind === 'move') ? 'Downloads and moves' : 'Downloads'}
+				</h3>
 				{#if jobs.some((j) => DONE.has(j.status))}
 					<button
 						class="text-sm text-indigo-600 hover:underline dark:text-indigo-400"
@@ -305,11 +335,14 @@
 										onclick={() => cancelJob(job)}>Cancel</button
 									>
 								{:else if job.status === 'completed'}
-									<span class="font-medium text-emerald-700 dark:text-emerald-400">✓ Installed</span
+									<span class="font-medium text-emerald-700 dark:text-emerald-400"
+										>{job.kind === 'move' ? '✓ Moved' : '✓ Installed'}</span
 									>
 								{:else if job.status === 'cancelled'}
 									<span class="text-gray-500"
-										>Cancelled (partial files kept; download again to resume)</span
+										>{job.kind === 'move'
+											? 'Cancelled (the model stays where it was)'
+											: 'Cancelled (partial files kept; download again to resume)'}</span
 									>
 								{:else}
 									<span class="font-medium text-red-700 dark:text-red-400">Failed</span>
@@ -320,7 +353,7 @@
 							<div
 								class="mt-2 h-2 overflow-hidden rounded bg-gray-200 dark:bg-gray-700"
 								role="progressbar"
-								aria-label={`Download progress for ${job.name}`}
+								aria-label={`${job.kind === 'move' ? 'Move' : 'Download'} progress for ${job.name}`}
 								aria-valuemin="0"
 								aria-valuemax="100"
 								aria-valuenow={pct ?? undefined}
@@ -448,15 +481,28 @@
 										Downloading… {percent(job) ?? 0}%
 									</span>
 								{:else}
+									{#if entry.installed_for_gguf}
+										<span
+											class="mr-1 text-sm font-medium text-emerald-700 dark:text-emerald-400"
+											title="Downloaded without its denoiser: pick a GGUF under Precision (Get a GGUF… there)"
+											>✓ For GGUF</span
+										>
+									{/if}
 									<button
 										class="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
 										onclick={() =>
 											startDownload({ catalog_id: entry.id }, entry.name, entry.size_gb)}
-										title={entry.gated && !hasToken ? 'Needs a Hugging Face token' : undefined}
+										title={entry.gated && !hasToken
+											? 'Needs a Hugging Face token'
+											: entry.installed_for_gguf
+												? 'The full model, its denoiser included (a separate folder; the For GGUF copy can be deleted after)'
+												: undefined}
 									>
-										Download{entry.gated && !hasToken ? ' (token needed)' : ''}
+										Download{entry.installed_for_gguf ? ' full' : ''}{entry.gated && !hasToken
+											? ' (token needed)'
+											: ''}
 									</button>
-									{#if entry.type === 'diffusers' && entry.family && GGUF_FAMILIES.has(entry.family)}
+									{#if entry.type === 'diffusers' && entry.family && GGUF_FAMILIES.has(entry.family) && !entry.installed_for_gguf}
 										<button
 											class="rounded-md border border-gray-300 px-2 py-1.5 text-sm text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800"
 											onclick={() =>
@@ -549,11 +595,47 @@
 											: ''}
 									</p>
 								</div>
-								<button
-									class="shrink-0 rounded px-2 py-0.5 text-xs text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950"
-									onclick={() => removeLocal(m)}
-									aria-label={`Delete ${m.name}`}>Delete</button
-								>
+								<div class="flex shrink-0 items-center gap-1">
+									{#if moveTargets(m).length}
+										{#if moving === m.path}
+											<select
+												bind:value={moveTo}
+												class="max-w-48 rounded border border-gray-300 px-1 py-0.5 text-xs dark:border-gray-600 dark:bg-gray-700"
+												aria-label={`Move ${m.name} to`}
+											>
+												{#each moveTargets(m) as d (d.path)}
+													<option value={d.path}
+														>{d.path}{d.free_gb !== undefined
+															? ` (${d.free_gb} GB free)`
+															: ''}</option
+													>
+												{/each}
+											</select>
+											<button
+												class="rounded border border-gray-300 px-2 py-0.5 text-xs hover:bg-gray-100 dark:border-gray-600 dark:hover:bg-gray-700"
+												onclick={() => moveLocal(m)}>Move</button
+											>
+											<button
+												class="px-1 text-xs text-gray-500 hover:underline"
+												onclick={() => (moving = null)}>Cancel</button
+											>
+										{:else}
+											<button
+												class="rounded px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
+												title="Move it to another model folder (another drive): a rename on the same drive, else a copy, then the original is deleted"
+												onclick={() => {
+													moving = m.path;
+													moveTo = moveTargets(m)[0].path;
+												}}>Move…</button
+											>
+										{/if}
+									{/if}
+									<button
+										class="rounded px-2 py-0.5 text-xs text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950"
+										onclick={() => removeLocal(m)}
+										aria-label={`Delete ${m.name}`}>Delete</button
+									>
+								</div>
 							</li>
 						{/each}
 					</ul>

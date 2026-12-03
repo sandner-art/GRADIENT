@@ -46,6 +46,7 @@ import torch.nn.functional as F
 from PIL import Image, ImageDraw
 
 from gradient.ai.diffusion import preview
+from gradient.ai.diffusion.flux2_tokens import token_ops
 from gradient.ai.diffusion.guidance import parse_guidance_schedule
 from gradient.ai.diffusion.loading import get_pipeline
 from gradient.ai.diffusion.models import Text2ImageRequest
@@ -350,7 +351,7 @@ def _pack_like(pipe, z: torch.Tensor, like: torch.Tensor) -> torch.Tensor:
     """(B, C, H, W) latents in the layout of `like` (packed for FLUX-style pipelines)."""
     if like.ndim != 3 or z.ndim == 3:
         return z
-    pack = getattr(pipe, "_pack_latents", None)
+    pack = getattr(token_ops(pipe), "_pack_latents", None)
     if pack is None:
         raise ValueError(f"{type(pipe).__name__} packs its latents in a way GRADIENT can't redo")
     return pack(z, z.shape[0], z.shape[1], z.shape[2], z.shape[3])
@@ -362,12 +363,13 @@ def _picture(image_b64: str, req: Text2ImageRequest) -> Image.Image:
 
 
 def _trajectory_by_hand(req: Text2ImageRequest, image_b64: str, pipe) -> Trajectory:
-    """For pipelines that read an input image as a reference (FLUX.3): the picture encoded
-    and noised to each level of the schedule with the seed's own starting noise."""
+    """For pipelines that read an input image as a reference (FLUX.2, FLUX.3): the picture
+    encoded and noised to each level of the schedule with the seed's own starting noise."""
     image = _picture(image_b64, req)
-    x0 = pipe.encode_tokens(image, req.height, req.width)
-    eps = pipe.noise_tokens(req.seed, req.height, req.width)
-    levels = pipe.schedule(req.num_inference_steps)
+    tok = token_ops(pipe)
+    x0 = tok.encode_tokens(image, req.height, req.width)
+    eps = tok.noise_tokens(req.seed, req.height, req.width)
+    levels = tok.schedule(req.num_inference_steps, req.height, req.width)
     n = len(levels) - 1
     states = [noised("flow", x0, eps, levels[j + 1]) for j in range(n)]
     return Trajectory(
@@ -391,7 +393,7 @@ def trajectory_from_image(req: Text2ImageRequest, image_b64: str) -> Trajectory:
         req.model_id, vae_id=req.vae_id, loras=req.loras, embeddings=req.embeddings,
         quantization=req.quantization,
     )  # fmt: skip
-    if getattr(pipe, "image_is_reference", False):
+    if getattr(token_ops(pipe), "image_is_reference", False):
         return _trajectory_by_hand(req, image_b64, pipe)
     capture = NoiseCapture()
     try:
@@ -412,7 +414,7 @@ def trajectory_from_image(req: Text2ImageRequest, image_b64: str) -> Trajectory:
     x0, eps = capture.x0, capture.noise
     probe = x0
     packed_probe = None
-    if hasattr(pipe, "_unpack_latents") and x0.ndim == 4:
+    if hasattr(token_ops(pipe), "_unpack_latents") and x0.ndim == 4:
         packed_probe = _pack_like(pipe, x0, torch.empty(1, 1, 1))
         back = _unpacked(pipe, packed_probe, req)
         if back.shape != x0.shape or not torch.allclose(back, x0, atol=1e-5):
@@ -686,7 +688,8 @@ def latent_mask(pipe, like: torch.Tensor, mask_b64: str | None, width: int, heig
         return m.expand(1, c, h, w).contiguous()
     if like.ndim == 5:
         return m[:, :, None].expand(1, c, like.shape[2], h, w).contiguous()
-    pack = getattr(pipe, "_pack_mask", None) or getattr(pipe, "_pack_latents", None)
+    tok = token_ops(pipe)
+    pack = getattr(tok, "_pack_mask", None) or getattr(tok, "_pack_latents", None)
     try:
         packed = pack(m.expand(1, c, h, w).contiguous(), 1, c, h, w)
     except Exception as e:
@@ -698,7 +701,8 @@ def latent_mask(pipe, like: torch.Tensor, mask_b64: str | None, width: int, heig
 
 def _unpacked(pipe, x: torch.Tensor, req: Text2ImageRequest) -> torch.Tensor:
     if x.ndim == 3:
-        return pipe._unpack_latents(x, req.height, req.width, pipe.vae_scale_factor)
+        tok = token_ops(pipe)
+        return tok._unpack_latents(x, req.height, req.width, tok.vae_scale_factor)
     return x
 
 
@@ -780,9 +784,9 @@ def _branch(parent: Trajectory, ops: list[ExploreOp]) -> list[Trajectory]:
         embeddings=req.embeddings,
         quantization=req.quantization,
     )
-    by_hand = bool(getattr(pipe, "image_is_reference", False))
+    by_hand = bool(getattr(token_ops(pipe), "image_is_reference", False))
     if by_hand and op.mix_prompt:
-        raise ValueError("Mixing in a prompt isn't supported for FLUX.3 yet")
+        raise ValueError("Mixing in a prompt isn't supported for FLUX.2 and FLUX.3 yet")
     mask = latent_mask(pipe, parent.latents[0], op.mask_base64, req.width, req.height)
     lock = RegionLock(parent.latents, k, mask)
     if op.lock_low:
@@ -860,7 +864,7 @@ def _branch(parent: Trajectory, ops: list[ExploreOp]) -> list[Trajectory]:
 
 
 def _branch_by_hand(pipe, parent: Trajectory, k: int, ops: list[ExploreOp], req, probes, rec):
-    """A branch for pipelines that read an input image as a reference (FLUX.3): the estimate
+    """A branch for pipelines that read an input image as a reference (FLUX.2, FLUX.3): the estimate
     at step k noised with each branch's own seed to the level entering step k, then the
     parent's remaining schedule run from there as a render (the step count stays the parent's,
     so the transformer sees the same σ levels)."""
@@ -870,10 +874,11 @@ def _branch_by_hand(pipe, parent: Trajectory, k: int, ops: list[ExploreOp], req,
     if entry is None:
         raise ValueError("This trajectory doesn't know its starting noise level")
     x0 = x0_estimate(parent, k) if k > 0 else torch.zeros_like(parent.latents[0])
+    tok = token_ops(pipe)
     z = torch.cat(
-        [noised("flow", x0, pipe.noise_tokens(o.seed, req.height, req.width), entry) for o in ops]
+        [noised("flow", x0, tok.noise_tokens(o.seed, req.height, req.width), entry) for o in ops]
     )
-    grid = pipe.tokens_to_grid(z, req.height, req.width)
+    grid = tok.tokens_to_grid(z, req.height, req.width)
     return generate_images(
         req,
         task="text2image",

@@ -17,6 +17,7 @@
 	import * as ui from '#lib/lab/ui.js';
 	import {
 		exploreImage,
+		foreignSettings,
 		explorePicture,
 		notify,
 		sendToLab,
@@ -88,8 +89,9 @@
 	function exploreAsPicture() {
 		const f = found;
 		if (!f) return;
-		// other apps' model names differ: their prompt only, or the description
-		let saved: Record<string, unknown> = f.info.source === 'gradient' ? params : {};
+		// other apps' model names differ: their prompt and settings, the Lab's model
+		let saved: Record<string, unknown> =
+			f.info.source === 'gradient' ? params : foreignSettings(params);
 		if (described.trim()) saved = { ...saved, prompt: described.trim() };
 		void explorePicture(f.url, f.name, saved).finally(() => URL.revokeObjectURL(f.url));
 		found = null;

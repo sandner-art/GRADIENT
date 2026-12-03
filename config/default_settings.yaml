@@ -70,6 +70,10 @@ performance:
   memory_mode: "auto"
   # How many base pipelines to keep loaded at once (LRU eviction beyond this).
   max_cached_pipelines: 1
+  # Starting an experiment script frees what earlier work loaded and it doesn't need: vision,
+  # depth and PBR models, LLMs, Explorer caches, image models other than the script's
+  # (VRAM, and RAM for offloaded weights). Not while another script is running.
+  free_memory_before_experiments: true
   # LoRAs kept loaded per model; switching between them or changing weights is then instant.
   max_loaded_loras: 6
   # Step-by-step previews of running renders (a cheap latent->RGB projection per step).

@@ -5,6 +5,19 @@
 ### FLUX.3 in the Explorer
 - **FLUX.3 Image [klein]** (distilled and base, full precision, quantized or GGUF) works in the Explorer: branches, explored pictures, Zoom in and Auto fix, pans and zoom outs, Turn, Refocus and the settle map. FLUX.3 reads an input image as a reference, so its branches noise the estimate themselves with each branch's seed (drawn as FLUX.3 draws its own starting noise) and run the parent's remaining schedule exactly (a branch at step 0 with the render's seed reproduces the render); pictures are encoded with its VAE and noised to each level. Word suggestions use ablation; mixing in a prompt says it isn't supported yet.
 
+### FLUX.2 [klein] in the Explorer
+- The Explorer failed on FLUX.2 [klein] (*'Flux2KleinPipeline' object has no attribute '_unpack_latents'*): its latents are packed tokens it only unpacks with position ids, and its image input is a reference. It now works as FLUX.3 does: branches, pictures, zoom, refocus and the settle map. FLUX.2 renders also get the **live preview** and seamless **latent rolling** (both skipped it).
+
+### Exploring an image
+- **The image's settings go to the Lab**: exploring an image (*Explore…*, a dropped file, a relit PBR set) fills the Lab's settings with the image's own (prompt, negative prompt, size, steps, CFG, seed, sampler), so the Lab shows and uses what the Explorer uses. Another app's image (A1111/Forge, ComfyUI, InvokeAI) keeps its prompt and settings with the Lab's model; its prompt was dropped before.
+
+### Experiments
+- **Memory between runs**: starting a script frees what earlier work left loaded and the script doesn't name (other image models, vision/depth/PBR models, LLMs, Explorer caches), in VRAM and in RAM (offloaded weights). Unloading also hands freed RAM back to the system on Linux. `performance.free_memory_before_experiments`.
+
+### Moving models
+- **Move…** on an installed model moves it to another GRADIENT model folder (another drive): a rename on one drive, else a copy with progress, then the original is deleted; cancellable; its manifest entry moves along. `POST /models/move`.
+- The catalog card of a model downloaded **For GGUF** keeps **Download full** (it showed *Installed*, so the full model couldn't be downloaded).
+
 ### Model folders
 - **Several model folders, on any drive, in other apps' layouts**: Models tab → *Model folders* adds a folder; its layout is detected: GRADIENT's own, a **ComfyUI** `models` folder (checkpoints, diffusion_models, unet, loras, vae, controlnet, embeddings) or an **A1111 / Forge** `models` folder (Stable-diffusion, Lora, LyCORIS, VAE, ControlNet, and `embeddings` next to it). Their sub-folders are searched too (models named like `flux/x.gguf`). All folders are searched in order; **downloads go** to the GRADIENT-layout folder you pick. GRADIENT doesn't delete files in another app's folder. Also in the settings: `paths.models.search_dirs` entries can be `{path, layout}`, and `paths.models.download_dir`. Each GRADIENT folder keeps its own `manifest.json`; they are read together.
 - `GET /models/locations`, `PUT /models/locations`.

@@ -259,6 +259,14 @@ class DownloadManager:
         if job is None:
             raise KeyError(job_id)
         task = self._tasks.get(job_id)
+        if job.kind == "move":  # stop the copy between chunks; the model stays where it was
+            from .mover import stop
+
+            stop(job_id)
+            if task and not task.done():
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+            return job
         if task and not task.done():
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):

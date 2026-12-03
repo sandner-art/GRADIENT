@@ -230,3 +230,46 @@ def test_pbr_diffusion_script(client, tiny_sd):
     report = client.get(f"/api/v1/experiments/{exp['uuid']}/files/report.md").text
     assert "Making the light natural" in report and "Turning the view" in report
     client.delete(f"/api/v1/experiments/{exp['uuid']}")
+
+
+def test_a_run_frees_what_earlier_work_left_loaded(client, workspace, tiny_sd, tiny_flux3):
+    """Starting a script unloads image models it doesn't name and the Explorer's caches (VRAM,
+    and RAM for offloaded weights); the model it names stays loaded."""
+    from gradient.ai.diffusion import loading
+    from gradient.ai.lab import explorer
+
+    folder = workspace / "data" / "scripts"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "uses_model.py").write_text(
+        '"""Uses a model"""\n'
+        'PARAMETERS = {"model": {"type": "model", "required": True}}\n'
+        "def run(ctx, model):\n"
+        "    ctx.print('using', model)\n",
+        encoding="utf-8",
+    )
+    base = {"prompt": "a lighthouse", "width": 64, "height": 64, "num_inference_steps": 3}
+    for model in (tiny_sd, tiny_flux3):  # two cached, an Explorer path of each
+        r = client.post(
+            "/api/v1/lab/explore/start", json={"base_request": {**base, "model_id": model}}
+        )
+        assert r.status_code == 200, r.text
+    loading.get_pipeline(tiny_sd)
+    old = loading.loaded_pipelines.copy()
+    assert {e.model_id for e in old.values()} >= {tiny_sd} and explorer._cache
+    del old
+    run = client.post(
+        "/api/v1/scripts/user.uses_model/run", json={"params": {"model": tiny_flux3}}
+    ).json()
+    assert run["status"] == "running"
+    assert tiny_sd not in {e.model_id for e in loading.loaded_pipelines.values()}
+    assert not explorer._cache
+    exp = client.get(f"/api/v1/experiments/{run['experiment']}").json()
+    freed = next(e for e in exp["log"] if e["event"] == "memory_freed")
+    assert tiny_sd in freed["freed"]["diffusion"]
+    end = time.time() + 60
+    while (
+        time.time() < end
+        and client.get(f"/api/v1/scripts/runs/{run['id']}").json()["status"] == "running"
+    ):
+        time.sleep(0.2)
+    client.delete(f"/api/v1/experiments/{exp['uuid']}")

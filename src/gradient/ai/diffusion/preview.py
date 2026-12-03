@@ -171,7 +171,9 @@ class LivePreview:
     def _latents(self, pipeline, latents: torch.Tensor) -> torch.Tensor | None:
         x = latents[:1]
         if x.ndim == 3:  # packed (FLUX-style): unpack to (1, C, h, w)
-            unpack = getattr(pipeline, "_unpack_latents", None)
+            from .flux2_tokens import token_ops
+
+            unpack = getattr(token_ops(pipeline), "_unpack_latents", None)
             if unpack is None:
                 return None
             x = unpack(x, self.height, self.width, pipeline.vae_scale_factor)

@@ -40,11 +40,12 @@ async def get_catalog(
     type: ModelType | None = Query(None, description="Filter by model type"),
     include_tests: bool = Query(False, description="Include tiny test models"),
 ):
-    installed = {
-        meta.get("catalog_id"): key
-        for key, meta in manifest.all_entries().items()
-        if meta.get("catalog_id")
-    }
+    installed: dict[str, str] = {}  # catalog id -> manifest key of the full download
+    for_gguf: dict[str, str] = {}  # ... of its For GGUF copy (no denoiser weights)
+    for key, meta in manifest.all_entries().items():
+        if meta.get("catalog_id"):
+            target = for_gguf if meta.get("denoiser_weights") is False else installed
+            target[meta["catalog_id"]] = key
     views = []
     for entry in load_catalog():
         if type and entry.type != type:
@@ -54,9 +55,13 @@ async def get_catalog(
         key = installed.get(entry.id)
         path = inventory.path_for_key(key) if key else None
         exists = bool(path and path.exists())
+        lean = inventory.path_for_key(for_gguf[entry.id]) if entry.id in for_gguf else None
         views.append(
             CatalogEntryView(
-                **entry.model_dump(), installed=exists, installed_path=str(path) if exists else None
+                **entry.model_dump(),
+                installed=exists,
+                installed_path=str(path) if exists else None,
+                installed_for_gguf=bool(lean and lean.exists()),
             )
         )
     return views
@@ -86,6 +91,27 @@ async def delete_local_model(model_type: ModelType = Path(...), name: str = Path
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     return {"deleted": str(path)}
+
+
+class MoveIn(BaseModel):
+    model_type: ModelType
+    name: str = Field(..., description="the model's name as listed (sub-folders included)")
+    to: str = Field(..., description="a GRADIENT-layout model folder (GET /models/locations)")
+
+
+@router.post("/models/move", summary="Move an installed model to another model folder")
+async def move_local_model(body: MoveIn):
+    """Starts a job in the downloads list (progress, cancel): a rename on the same drive, else
+    a copy, then the original is deleted. Loaded image models are unloaded first."""
+    from gradient.model_manager.mover import start_move
+
+    try:
+        job = await start_move(body.model_type, body.name, body.to)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except (ValueError, OSError) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return job.model_dump_api()
 
 
 @router.get("/models/storage", summary="Model folders, disk usage and token status")

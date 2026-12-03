@@ -1,6 +1,7 @@
 # tests/test_flux3_explorer.py
-"""FLUX.3 in the Explorer: branches noise the estimate themselves (its image input is a
-reference) and run the parent's remaining schedule; pictures are encoded and noised by hand."""
+"""FLUX.3 and FLUX.2 [klein] in the Explorer: branches noise the estimate themselves (their
+image input is a reference) and run the parent's remaining schedule; pictures are encoded and
+noised by hand."""
 
 import base64
 import io
@@ -38,7 +39,7 @@ def _post(client, path, body):
     return r.json()
 
 
-@pytest.mark.parametrize("fixture", ["tiny_flux3", "tiny_flux3_base"])
+@pytest.mark.parametrize("fixture", ["tiny_flux3", "tiny_flux3_base", "tiny_flux2"])
 def test_branches(client, request, fixture):
     from gradient.ai.diffusion.loading import get_pipeline
     from gradient.ai.lab import explorer
@@ -74,16 +75,18 @@ def test_branches(client, request, fixture):
     assert np.abs(_img(replay["image_base64"]) - _img(first["image_base64"])).max() <= 2
 
 
-def test_step_zero_with_the_renders_seed_is_the_render(client, tiny_flux3):
+@pytest.mark.parametrize("fixture", ["tiny_flux3", "tiny_flux2"])
+def test_step_zero_with_the_renders_seed_is_the_render(client, request, fixture):
     """Branching at step 0 with the seed, the whole image: the same noise, the same schedule."""
-    base = {"base_request": {**BASE, "model_id": tiny_flux3}}
+    base = {"base_request": {**BASE, "model_id": request.getfixturevalue(fixture)}}
     start = _post(client, "start", {**base, "frames": 2})
     out = _post(client, "branches", {**base, "step": 0, "branches": [{"kind": "seed", "seed": 21}]})
     diff = np.abs(_img(out["branches"][0]["image_base64"]) - _img(start["image_base64"]))
     assert diff.max() <= 2, diff.max()
 
 
-def test_a_picture(client, tiny_flux3):
+@pytest.mark.parametrize("fixture", ["tiny_flux3", "tiny_flux2"])
+def test_a_picture(client, request, fixture):
     from gradient.ai.lab import explorer
     from gradient.ai.lab.models import ExploreBase
 
@@ -92,7 +95,8 @@ def test_a_picture(client, tiny_flux3):
     buf = io.BytesIO()
     Image.fromarray(pic).save(buf, "PNG")
     source = base64.b64encode(buf.getvalue()).decode()
-    base = {"base_request": {**BASE, "model_id": tiny_flux3}, "source_image_base64": source}
+    model = request.getfixturevalue(fixture)
+    base = {"base_request": {**BASE, "model_id": model}, "source_image_base64": source}
     t = explorer.get_trajectory(ExploreBase.model_validate(base))[0]
     assert t.pixel_lock and t.space == "flow" and len(t.latents) == 4 and t.start_sigma == 1.0
     mask = _mask(left=False)
@@ -127,8 +131,9 @@ def test_a_gguf(client, tiny_flux3, workspace):
         target.unlink(missing_ok=True)
 
 
-def test_map_words_zoom_and_refocus(client, tiny_flux3, tiny_vision):
-    base = {"base_request": {**BASE, "model_id": tiny_flux3}}
+@pytest.mark.parametrize("fixture", ["tiny_flux3", "tiny_flux2"])
+def test_map_words_zoom_and_refocus(client, request, fixture, tiny_vision):
+    base = {"base_request": {**BASE, "model_id": request.getfixturevalue(fixture)}}
     mask = _mask()
     data = _post(client, "map", {**base, "mask_base64": mask, "num_steps": 3, "branches": 2})
     assert data["points"][0]["change"] == pytest.approx(1) and set(data["suggested"]) == {
@@ -150,7 +155,7 @@ def test_map_words_zoom_and_refocus(client, tiny_flux3, tiny_vision):
             "branches": [{"kind": "mix", "mix_prompt": "a castle"}],
         },
     )
-    assert r.status_code == 400 and "FLUX.3" in r.text
+    assert r.status_code == 400 and "isn't supported" in r.text
     # Zoom in, then Paste back works through a picture trajectory
     start = _post(client, "start", {**base, "frames": 2})
     zoom = client.post(
@@ -177,7 +182,7 @@ def test_map_words_zoom_and_refocus(client, tiny_flux3, tiny_vision):
         },
     )
     assert out["branches"][0]["sharpness"] is not None
-    # Refocus by a given depth on FLUX.3
+    # Refocus by a given depth
     depth = Image.new("L", (64, 64), 0)
     depth.paste(255, (0, 0, 32, 64))
     buf = io.BytesIO()
@@ -192,3 +197,29 @@ def test_map_words_zoom_and_refocus(client, tiny_flux3, tiny_vision):
         },
     )
     assert r.status_code == 200, r.text
+
+
+def test_flux2_tokens_preview_and_tiling(client, tiny_flux2):
+    """FLUX.2's own pipeline unpacks only with position ids: the adapter unpacks to the VAE grid
+    (and back exactly), so live previews and seamless latent rolling work for it too."""
+    from gradient.ai.diffusion import preview
+    from gradient.ai.diffusion.flux2_tokens import token_ops
+    from gradient.ai.diffusion.loading import get_pipeline
+
+    pipe, _ = get_pipeline(tiny_flux2)
+    tok = token_ops(pipe)
+    h = 64 // (tok.vae_scale_factor * 2)
+    c = pipe.transformer.config.in_channels
+    tokens = torch.randn(2, h * h, c)
+    grid = tok._unpack_latents(tokens, 64, 64, tok.vae_scale_factor)
+    assert grid.shape == (2, c // 4, 2 * h, 2 * h)
+    assert torch.allclose(tok._pack_latents(grid, *grid.shape), tokens, atol=1e-5)
+    live = preview.LivePreview(64, 64)
+    assert live._latents(pipe, tokens).shape == (1, c // 4, 2 * h, 2 * h)
+
+    r = client.post(
+        "/api/v1/generate/text-to-image", json={**BASE, "model_id": tiny_flux2, "tiling": "xy"}
+    )
+    assert r.status_code == 200, r.text
+    params = r.json()["images"][0]["parameters"]
+    assert params["tiling_method"] == "latent rolling" and "tiling_notes" not in params, params

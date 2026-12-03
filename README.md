@@ -169,6 +169,7 @@ Defaults are in [`config/default_settings.yaml`](config/default_settings.yaml); 
 |---|---|---|
 | `performance.memory_mode` | `GRADIENT_MEMORY_MODE` | `auto` (default), `gpu`, `balanced`, `low`, `minimal` |
 | `performance.max_cached_pipelines` | | how many models stay loaded (default 1) |
+| `performance.free_memory_before_experiments` | | free models an experiment script doesn't use before it starts (default true) |
 | `performance.attention_backend` | | e.g. `flash`, `sage` (default: PyTorch SDPA) |
 | `paths.models.search_dirs` | `GRADIENT_MODEL_DIR` | model folders (paths or `{path, layout}`) |
 | `paths.models.download_dir` | | where downloads go (default: the first GRADIENT-layout folder) |

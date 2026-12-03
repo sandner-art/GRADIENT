@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from gradient.core.config import get_data_dir
+from gradient.core.config import get_data_dir, get_setting
 from gradient.gallery import experiments as ex
 
 from .runner import TYPES, coerce
@@ -150,6 +150,7 @@ async def start(
         exp = await ex.create(name.strip() or script["name"], question, activate=False)
     else:
         exp = await ex.get_experiment(experiment)
+    freed = await _free_memory(script, values)
     run_id = uuid.uuid4().hex[:10]
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     folder = ex.folder_of(exp["slug"]) / "scripts"
@@ -177,6 +178,8 @@ async def start(
     ]
     run.process = await asyncio.to_thread(_spawn, command, run.log_path)
     _runs[run_id] = run
+    if freed:
+        ex.append_log(run.slug, "memory_freed", run=run_id, freed=freed)
     ex.append_log(
         run.slug,
         "script_started",
@@ -187,6 +190,28 @@ async def start(
     )
     asyncio.get_running_loop().create_task(_watch(run))
     return run.view()
+
+
+async def _free_memory(script: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
+    """Before a run: unload what earlier work left loaded and this script doesn't name (its
+    `model` parameters are kept), unless another script is still running."""
+    if not get_setting("performance.free_memory_before_experiments", True):
+        return {}
+    if any(r.finished is None for r in _runs.values()):
+        return {}
+    keep: set[str] = set()
+    for name, spec in (script.get("parameters") or {}).items():
+        if spec.get("type") == "model" and values.get(name):
+            value = values[name]
+            keep.update(value if isinstance(value, list) else [value])
+    from gradient.ai.release import release
+
+    try:
+        freed = await release(("diffusion", "vision", "llm", "caches"), keep_models=keep)
+    except Exception as e:  # never stop a run for this
+        logger.warning("Could not free memory before the script: %s", e)
+        return {}
+    return {k: v for k, v in freed.items() if v and k != "caches"}
 
 
 def _spawn(command: list[str], log_path: Path) -> subprocess.Popen:

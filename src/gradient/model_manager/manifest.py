@@ -73,11 +73,13 @@ def get_entry(key: str) -> dict[str, Any] | None:
     return all_entries().get(key)
 
 
-def set_entry(key: str, meta: dict[str, Any]) -> None:
+def set_entry(key: str, meta: dict[str, Any], base: Path | None = None) -> None:
+    """Record an entry in the download folder's manifest (or in that of the folder `base`)."""
+    path = base / "manifest.json" if base is not None else None
     with _lock:
-        data = _read()
+        data = _read(path)
         data["entries"][key] = meta
-        _write(data)
+        _write(data, path)
 
 
 def remove_entry(key: str) -> None:

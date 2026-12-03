@@ -13,7 +13,7 @@ from gradient.ai.diffusion import loading
 from gradient.core import shutdown
 from gradient.core.device import device_summary
 from gradient.core.resource_manager import resource_manager
-from gradient.core.scheduling import gpu_queue_depth, progress_tracker, run_gpu_task
+from gradient.core.scheduling import gpu_queue_depth, progress_tracker
 from gradient.model_manager.inventory import list_model_names
 
 logger = logging.getLogger(__name__)
@@ -319,52 +319,12 @@ async def unload_models(body: UnloadRequest | None = Body(default=None)):
     Waits for the running GPU job, so nothing is unloaded under a render. `unloaded` counts
     the image models (as before); `freed` lists everything by kind.
     """
-    from gradient.ai.lab import embed, explorer, features
-    from gradient.ai.pbr import maps as pbr_maps
+    from gradient.ai.release import release
 
     targets = set(body.targets if body and body.targets else ("diffusion", "vision", "llm"))
     before = _vram()
-    freed: dict[str, list[str] | dict] = {}
     count = len(loading.loaded_pipelines)
-    if "diffusion" in targets:
-        freed["diffusion"] = sorted({e.model_id for e in loading.loaded_pipelines.values()})
-        await run_gpu_task(loading.unload_all_pipelines)
-        explorer.clear_vocabularies()  # built from the unloaded text encoders
-    if "vision" in targets:
-
-        def drop_vision() -> list[str]:
-            from gradient.ai import describe
-            from gradient.ai.lab import depth, detect
-            from gradient.ai.pbr import marigold
-
-            return (
-                features.unload_feature_models()
-                + embed.unload_clip_models()
-                + pbr_maps.unload_nets()
-                + depth.unload_depth_models()
-                + detect.unload_detectors()
-                + describe.unload_local()
-                + marigold.unload()
-            )
-
-        freed["vision"] = await run_gpu_task(drop_vision)
-    if "llm" in targets:
-        from gradient.ai.llm.loading import loaded_llms, unload_llm
-
-        freed["llm"] = list(loaded_llms)
-        for key in list(loaded_llms):
-            await unload_llm(key)
-    if "caches" in targets:
-        from gradient.ai.diffusion import prompt_syntax
-
-        freed["caches"] = {
-            "explorer_paths": len(explorer._cache),
-            "word_vocabularies": explorer.clear_vocabularies(),
-            "prompt_tokenizers": len(prompt_syntax._tokenizers),
-        }
-        explorer.clear_cache()
-        prompt_syntax._tokenizers.clear()
-    await run_gpu_task(features.free_memory)
+    freed = await release(targets)
     after = _vram()
     return {
         "unloaded": count if "diffusion" in targets else 0,

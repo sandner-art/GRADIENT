@@ -435,7 +435,9 @@ class Flux3Pipeline:
         z = randn_tensor(shape, generator=generator, device=device, dtype=torch.float32)
         return z.flatten(2).transpose(1, 2).float().cpu()
 
-    def schedule(self, steps: int) -> list[float]:
+    def schedule(
+        self, steps: int, height: int | None = None, width: int | None = None
+    ) -> list[float]:
         """The σ levels a render of `steps` steps runs through (with the final 0), as the
         pipeline's timesteps step sets them."""
         import copy

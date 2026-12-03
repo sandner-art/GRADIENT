@@ -88,14 +88,17 @@ class TilingProbe(Probe):
         """latents as (B, C, H, W) and a function that puts them back in the pipeline's form."""
         if latents.ndim == 4:
             return latents, lambda grid: grid
-        unpack = getattr(pipe, "_unpack_latents", None)
-        pack = getattr(pipe, "_pack_latents", None)
+        from .flux2_tokens import token_ops
+
+        tok = token_ops(pipe)  # FLUX.2's own pipeline unpacks only with position ids
+        unpack = getattr(tok, "_unpack_latents", None)
+        pack = getattr(tok, "_pack_latents", None)
         if latents.ndim == 3 and callable(unpack) and callable(pack) and self.size:
             try:  # FLUX.1: 2×2 patches packed into a sequence
                 height, width = self.size
                 grid = unpack(latents, height, width, getattr(pipe, "vae_scale_factor", 8))
                 b, c, h, w = grid.shape
-                return grid, lambda g: pack(g, b, c, h, w)
+                return grid, lambda g: pack(g, b, c, h, w).to(latents.dtype)
             except Exception as e:  # pragma: no cover - other packed layouts
                 logger.debug("Cannot unpack latents for rolling: %s", e)
         return None

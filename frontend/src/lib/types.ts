@@ -195,6 +195,8 @@ export interface CatalogEntry {
 	notes?: string | null;
 	installed: boolean;
 	installed_path?: string | null;
+	/** its For GGUF copy (no denoiser weights) is downloaded */
+	installed_for_gguf?: boolean;
 }
 
 export interface LocalModel {
@@ -223,6 +225,8 @@ export interface DownloadRequest {
 
 export interface DownloadJob {
 	id: string;
+	/** a move: an installed model to another model folder */
+	kind?: 'download' | 'move';
 	status: JobStatus;
 	name: string;
 	model_type?: ModelType | null;
