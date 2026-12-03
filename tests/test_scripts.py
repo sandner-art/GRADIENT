@@ -174,6 +174,50 @@ def test_linked_noise_script(client, tiny_sd):
     client.delete(f"/api/v1/experiments/{exp['uuid']}")
 
 
+def test_linked_noise_spatial_dino_and_top_k(client, tiny_sd, tiny_vision):
+    """Version 2: spatial DINO, top-k with intervals, the combined measure, per prompt, times;
+    the ordinary control at the first factor only by default."""
+    from gradient.experiments.runner import run_script
+    from gradient.experiments.scripts import find
+
+    assert find("builtin.linked_noise")["version"] == "2"
+    g = _client(client)
+    exp = g.start_experiment("Linked noise v2")
+    summary = run_script(
+        find("builtin.linked_noise")["path"],
+        g,
+        {
+            "model": tiny_sd,
+            "prompts": "a red fox\na blue house",
+            "seeds": 4,
+            "size": 64,
+            "factors": "2, 4",
+            "steps": 2,
+            "top_k": 2,
+            "dino_grid": 2,
+            "dino_model": "dinov2-tiny",
+        },
+        out=lambda line: None,
+    )
+    kinds = {(r["kind"], r["factor"]) for r in summary["overall"]}
+    assert kinds == {("linked", 2), ("linked", 4), ("plain", 2)}  # control at 1/2 only
+    linked = next(r for r in summary["overall"] if r["kind"] == "linked")
+    assert set(linked) >= {"layout", "colour", "dino", "combined", "seconds_median"}
+    top1, topk = linked["combined"]["top1"], linked["combined"]["topk"]
+    assert 0 <= top1["low"] <= top1["rate"] <= top1["high"] <= 1 and topk["rate"] >= top1["rate"]
+    assert summary["chance"] == {"top1": 0.25, "topk": 0.5, "mrr": pytest.approx(25 / 48)}
+    report = client.get(f"/api/v1/experiments/{exp['uuid']}/files/report.md").text
+    assert "DINO top-1" in report and "Combined top-2" in report and "Per prompt" in report
+    assert "| a red fox |" in report and "A full render took" in report
+    rows = list(
+        csv.DictReader(
+            io.StringIO(client.get(f"/api/v1/experiments/{exp['uuid']}/files/results.csv").text)
+        )
+    )
+    assert len(rows) == 2 * 4 * 3 and all(1 <= int(r["dino_rank"]) <= 4 for r in rows)
+    client.delete(f"/api/v1/experiments/{exp['uuid']}")
+
+
 def test_the_user_guide_example_script_runs(client, tiny_sd, tmp_path):
     from pathlib import Path
 
@@ -273,3 +317,76 @@ def test_a_run_frees_what_earlier_work_left_loaded(client, workspace, tiny_sd, t
     ):
         time.sleep(0.2)
     client.delete(f"/api/v1/experiments/{exp['uuid']}")
+
+
+def test_a_run_records_its_machine_models_and_stats(client, workspace, tiny_sd, monkeypatch):
+    """Each run records the machine, the models and LoRAs it names (by repo/hash/fingerprint),
+    the script's version, and at the end its time, renders and peak memory: in the log, a
+    run-info file of the experiment, the run's view, and for the script itself."""
+    import hashlib
+    import json
+
+    from gradient.experiments.runner import Context
+
+    folder = workspace / "data" / "scripts"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "measured.py").write_text(
+        '"""Measured run"""\n'
+        'VERSION = "2.1"\n'
+        'PARAMETERS = {"model": {"type": "model", "required": True},\n'
+        '              "lora": {"type": "lora"}}\n'
+        "def run(ctx, model, lora):\n"
+        "    import time\n"
+        "    ctx.print('waiting')\n"
+        "    time.sleep(4)\n",
+        encoding="utf-8",
+    )
+    lora = workspace / "models" / "lora" / "runinfo-test.safetensors"
+    lora.parent.mkdir(parents=True, exist_ok=True)
+    lora.write_bytes(b"lora-bytes" * 100)
+    sha = hashlib.sha256(lora.read_bytes()).hexdigest()
+    try:
+        run = client.post(
+            "/api/v1/scripts/user.measured/run",
+            json={"params": {"model": tiny_sd, "lora": lora.name}},
+        )
+        assert run.status_code == 200, run.text
+        run = run.json()
+        assert run["machine"] and "torch" in run["machine"]
+        # what the script sees (ctx.run_info) and a render of its experiment while it runs
+        monkeypatch.setenv("GRADIENT_RUN_ID", run["id"])
+        info = Context(_client(client, run["experiment"])).run_info()
+        assert info["machine"]["cpu"] and info["script"]["version"] == "2.1"
+        _client(client, run["experiment"]).render(
+            model_id=tiny_sd, prompt="a cube", width=64, height=64, num_inference_steps=2, seed=1
+        )
+        end = time.time() + 120
+        while time.time() < end:
+            view = client.get(f"/api/v1/scripts/runs/{run['id']}").json()
+            if view["status"] != "running":
+                break
+            time.sleep(0.2)
+        assert view["status"] == "done", "\n".join(view["tail"])
+        stats = view["stats"]
+        assert stats["renders"] == 1 and stats["seconds"] > 3 and "server_ram_gb" in stats
+        assert stats["script_ram_gb"] > 0
+
+        exp = client.get(f"/api/v1/experiments/{run['experiment']}").json()
+        started = next(e for e in exp["log"] if e["event"] == "script_started")
+        assert started["machine"]["python"] and started["machine"]["time"]
+        assert started["script_version"]["version"] == "2.1" and started["script_version"]["sha"]
+        models = {m["parameter"]: m for m in started["models"]}
+        assert models["lora"]["sha256"] == sha and models["lora"]["autov2"] == sha[:10].upper()
+        assert models["model"]["type"] == "diffusers" and models["model"]["fingerprint"]
+        finished = next(e for e in exp["log"] if e["event"] == "script_finished")
+        assert finished["stats"]["renders"] == 1
+
+        info_file = view["info_file"]
+        assert info_file in {f["name"] for f in exp["files"]}
+        saved = json.loads(
+            client.get(f"/api/v1/experiments/{run['experiment']}/files/{info_file}").text
+        )
+        assert saved["stats"]["renders"] == 1 and saved["machine"]["cpu_cores"] >= 1
+        client.delete(f"/api/v1/experiments/{exp['uuid']}")
+    finally:
+        lora.unlink(missing_ok=True)

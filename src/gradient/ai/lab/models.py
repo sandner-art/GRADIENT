@@ -470,6 +470,13 @@ class EmbedRequest(BaseModel):
         description="A vision model (folder name or Hub id): DINO for images only (default: "
         "the Lab's DINOv3/DINOv2), CLIP or SigLIP for images and texts",
     )
+    spatial: int | None = Field(
+        default=None,
+        ge=1,
+        le=14,
+        description="DINO only: also the patch features pooled to a spatial x spatial grid, one "
+        "L2-normalized vector per cell (row by row): compares what is where, not only what",
+    )
 
 
 class EmbedResponse(BaseModel):
@@ -480,6 +487,9 @@ class EmbedResponse(BaseModel):
         ..., description="L2-normalized, in request order (images, then output_ids)"
     )
     text_embeddings: list[list[float]] | None = None
+    spatial_embeddings: list[list[list[float]]] | None = Field(
+        default=None, description="Per image: spatial² cells (row by row) x dim, with `spatial`"
+    )
     note: str | None = None
 
 

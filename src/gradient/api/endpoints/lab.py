@@ -131,7 +131,9 @@ async def lab_embed(request: EmbedRequest = Body(...)):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     try:
-        return await run_gpu_task(embed, images, request.texts, request.feature_model)
+        return await run_gpu_task(
+            embed, images, request.texts, request.feature_model, request.spatial
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 

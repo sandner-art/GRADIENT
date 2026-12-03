@@ -54,6 +54,39 @@ export interface ScriptRunView {
 	seconds: number;
 	log_file: string;
 	tail: string[];
+	/** GPU, RAM and versions it runs on, in one line */
+	machine?: string | null;
+	/** when it ended: time, renders, peak memory (GB) */
+	stats?: RunStats | null;
+	/** its run-info file among the experiment's files */
+	info_file?: string | null;
+}
+
+export interface RunStats {
+	seconds: number;
+	renders?: number;
+	seconds_per_render?: number;
+	gpu_used_gb?: number;
+	torch_allocated_gb?: number;
+	torch_reserved_gb?: number;
+	server_ram_gb?: number;
+	script_ram_gb?: number;
+	ram_free_min_gb?: number;
+	finished?: string;
+}
+
+/** A run's stats in one line: renders, time per render, peak VRAM and RAM. */
+export function statsLine(s: RunStats): string {
+	const parts: string[] = [];
+	if (s.renders) parts.push(`${s.renders} renders (${s.seconds_per_render ?? '?'} s each)`);
+	if (s.gpu_used_gb !== undefined)
+		parts.push(
+			`peak VRAM ${s.gpu_used_gb} GB` +
+				(s.torch_allocated_gb !== undefined ? ` (PyTorch ${s.torch_allocated_gb})` : '')
+		);
+	if (s.server_ram_gb !== undefined) parts.push(`RAM ${s.server_ram_gb} GB`);
+	if (s.ram_free_min_gb !== undefined) parts.push(`${s.ram_free_min_gb} GB RAM left at least`);
+	return parts.join(' · ');
 }
 
 export const listScripts = () => get<{ scripts: ScriptInfo[]; folder: string }>('/scripts');

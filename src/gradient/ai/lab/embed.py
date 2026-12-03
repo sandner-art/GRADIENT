@@ -140,11 +140,16 @@ def decode_image(data: str) -> Image.Image:
 
 
 def embed(
-    images: list[Image.Image], texts: list[str] | None, feature_model: str | None
+    images: list[Image.Image],
+    texts: list[str] | None,
+    feature_model: str | None,
+    spatial: int | None = None,
 ) -> dict[str, Any]:
-    """{model, kind, dim, image_embeddings, text_embeddings, note}."""
+    """{model, kind, dim, image_embeddings, text_embeddings, spatial_embeddings, note}."""
     texts = list(texts or [])
     if feature_model and model_type(feature_model) in TEXT_MODEL_TYPES:
+        if spatial:
+            raise ValueError("Spatial embeddings need a DINO model (CLIP/SigLIP give one vector)")
         clip = load_clip(feature_model)
         image_vectors = clip.images(images) if images else None
         text_vectors = clip.texts(texts) if texts else None
@@ -165,12 +170,22 @@ def embed(
     if not images:
         raise ValueError("Nothing to embed: send images, output_ids or texts.")
     fm, note = load_feature_model(feature_model)
-    vectors = torch.stack([fm.encode(image)[0] for image in images])
+    encoded = [fm.encode(image) for image in images]
+    vectors = torch.stack([g for g, _ in encoded])
+    cells = None
+    if spatial:  # patch features averaged over spatial x spatial cells, each normalized
+        cells = []
+        for _, patches in encoded:
+            grid = patches.permute(2, 0, 1)[None]  # (1, D, g, g)
+            pooled = torch.nn.functional.adaptive_avg_pool2d(grid, spatial)[0]
+            pooled = pooled.flatten(1).T  # (cells, D), row by row
+            cells.append(torch.nn.functional.normalize(pooled, dim=-1).cpu().tolist())
     return {
         "model": fm.name,
         "kind": "dino",
         "dim": int(vectors.shape[-1]),
         "image_embeddings": vectors.cpu().tolist(),
         "text_embeddings": None,
+        "spatial_embeddings": cells,
         "note": note,
     }

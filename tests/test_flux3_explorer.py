@@ -69,10 +69,15 @@ def test_branches(client, request, fixture):
     assert not torch.allclose(branch.latents[-1][~outside], plain.latents[-1][~outside])
     assert branch.sigmas == plain.sigmas  # the same schedule, continued
 
-    # replaying the path (cold cache) gives the batched branch's image
+    # replaying the path (cold cache) gives the batched branch's image: up to bf16 rounding,
+    # which differs between a batch of two and one (by a few levels on some CPUs); another
+    # branch is tens of levels away on average
     explorer.clear_cache()
     replay = _post(client, "start", {**base, "path": [first["op"]], "frames": 2})
-    assert np.abs(_img(replay["image_base64"]) - _img(first["image_base64"])).max() <= 2
+    d = np.abs(_img(replay["image_base64"]) - _img(first["image_base64"]))
+    assert d.max() <= 8 and d.mean() < 1, (d.max(), d.mean())
+    other = np.abs(_img(replay["image_base64"]) - _img(out["branches"][1]["image_base64"]))
+    assert other.mean() > 10 * max(d.mean(), 0.1)
 
 
 @pytest.mark.parametrize("fixture", ["tiny_flux3", "tiny_flux2"])

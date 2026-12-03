@@ -113,3 +113,33 @@ def test_vision_models_list_their_family(client, tiny_vision, tiny_clip):
     assert (
         models["dinov2-tiny"]["family"] == "dinov2" and models["dinov3-tiny"]["family"] == "dinov3"
     )
+
+
+def test_dino_spatial_embeddings(client, tiny_vision, tiny_clip):
+    """`spatial`: DINO's patch features per grid cell, so what is where counts: a picture and
+    its mirror image differ cell by cell."""
+
+    def halves(left, right):
+        img = Image.new("RGB", (64, 64), left)
+        img.paste(right, (32, 0, 64, 64))
+        buf = io.BytesIO()
+        img.save(buf, "PNG")
+        return base64.b64encode(buf.getvalue()).decode()
+
+    a, mirrored = halves((250, 30, 30), (20, 40, 240)), halves((20, 40, 240), (250, 30, 30))
+    body = {"images": [a, a, mirrored], "feature_model": "dinov2-tiny", "spatial": 2}
+    r = client.post("/api/v1/lab/embed", json=body)
+    assert r.status_code == 200, r.text
+    cells = np.array(r.json()["spatial_embeddings"])
+    assert cells.shape == (3, 4, 32)
+    assert np.allclose(np.linalg.norm(cells, axis=2), 1, atol=1e-5)
+
+    def spatial_similarity(x, y):
+        return float((x * y).sum(-1).mean())  # mean cosine over cells
+
+    assert spatial_similarity(cells[0], cells[1]) == pytest.approx(1, abs=1e-5)
+    assert spatial_similarity(cells[0], cells[2]) < 0.999
+    r = client.post(
+        "/api/v1/lab/embed", json={"images": [a], "feature_model": tiny_clip, "spatial": 2}
+    )
+    assert r.status_code == 400 and "DINO" in r.json()["detail"]

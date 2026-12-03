@@ -44,6 +44,14 @@ async def get_run(run_id: str):
         raise _http(e) from e
 
 
+@router.get("/scripts/runs/{run_id}/info", summary="What a run runs on: machine, models, stats")
+async def run_info(run_id: str):
+    try:
+        return scripts.get_info(run_id)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+
+
 @router.post("/scripts/runs/{run_id}/stop", summary="Stop a running script")
 async def stop_run(run_id: str):
     try:

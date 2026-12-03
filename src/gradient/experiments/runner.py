@@ -156,6 +156,19 @@ class Context:
             "png": data,
         }
 
+    def run_info(self) -> dict[str, Any]:
+        """What this run runs on: machine (GPU, RAM, versions, time), the models and LoRAs
+        it names with their identifiers, the script's version. Empty when run by hand."""
+        import os
+
+        run_id = os.environ.get("GRADIENT_RUN_ID")
+        if not run_id:
+            return {}
+        try:
+            return self.client.get(f"/scripts/runs/{run_id}/info")
+        except (GradientError, OSError):
+            return {}
+
     def save(self, name: str, content: Any) -> None:
         """Keep a file with the experiment: text, bytes, a PIL image (PNG) or JSON data."""
         if hasattr(content, "save") and hasattr(content, "size"):

@@ -12,6 +12,9 @@
 - **The image's settings go to the Lab**: exploring an image (*Explore…*, a dropped file, a relit PBR set) fills the Lab's settings with the image's own (prompt, negative prompt, size, steps, CFG, seed, sampler), so the Lab shows and uses what the Explorer uses. Another app's image (A1111/Forge, ComfyUI, InvokeAI) keeps its prompt and settings with the Lab's model; its prompt was dropped before.
 
 ### Experiments
+- **Run info**: every script run records the date and time, the machine (GPU and VRAM, RAM, CPU, OS, Kaggle/Colab, an anonymous machine id), the package versions and performance settings, the script's version, and the models, LoRAs and embeddings it names with their identifiers (Hub repo and revision, sha256 and AutoV2 of files, a folder fingerprint); at the end its time, renders, seconds per render and peak VRAM and RAM. In the experiment's log and a run-info file under Files (exported with it), in *Script runs*, and for scripts as `ctx.run_info()`. `GET /scripts/runs/{id}/info`.
+- **Linked small renders, version 2**: spatial DINO (features compared cell by cell) instead of one DINO vector per image, which can't tell seeds of one prompt apart; top-k and mean reciprocal rank besides top-1, each with chance and a 95% interval; a combined measure; per-prompt results; render times; 8 prompts × 8 seeds by default, the control at the first factor only.
+- `POST /lab/embed` takes `spatial` (DINO): the patch features pooled to a grid, one vector per cell.
 - **Memory between runs**: starting a script frees what earlier work left loaded and the script doesn't name (other image models, vision/depth/PBR models, LLMs, Explorer caches), in VRAM and in RAM (offloaded weights). Unloading also hands freed RAM back to the system on Linux. `performance.free_memory_before_experiments`.
 
 ### Moving models

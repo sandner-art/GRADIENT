@@ -3,7 +3,7 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
 	import * as ui from '#lib/lab/ui.js';
-	import { duration, listRuns, stopRun, type ScriptRunView } from '#lib/scripts.js';
+	import { duration, listRuns, statsLine, stopRun, type ScriptRunView } from '#lib/scripts.js';
 	import { notify } from '#lib/stores/ui.svelte.js';
 	import { apiErrorMessage } from '#lib/utils/format.js';
 
@@ -78,6 +78,14 @@
 							>
 						{/if}
 					</div>
+					{#if r.machine}
+						<p class="mt-1 text-gray-500" title="Recorded in {r.info_file ?? 'the run info'}">
+							{r.machine}
+						</p>
+					{/if}
+					{#if r.stats && statsLine(r.stats)}
+						<p class="text-gray-500">{statsLine(r.stats)}</p>
+					{/if}
 					{#if r.tail.length}
 						<pre
 							class="mt-1 max-h-40 overflow-auto rounded bg-gray-50 p-2 font-mono text-[11px] whitespace-pre-wrap dark:bg-gray-900">{r.tail
@@ -89,6 +97,8 @@
 		</ul>
 		<p class={ui.help}>
 			Output of runs since the app started; the full log is in the experiment's scripts/ folder.
+			Each run's machine, models (with their hashes) and peak memory are kept in its
+			<code>run-….json</code> under Files and in the log, and go with an export.
 		</p>
 	</div>
 {/if}

@@ -113,17 +113,22 @@ class Gradient:
         return self.post(f"/lab/{path.lstrip('/')}", body)
 
     def embed(
-        self, images: list[bytes] = (), output_ids: list[int] = (), model: str | None = None
+        self,
+        images: list[bytes] = (),
+        output_ids: list[int] = (),
+        model: str | None = None,
+        spatial: int | None = None,
     ) -> dict[str, Any]:
-        """DINO (or CLIP/SigLIP) embeddings of images or gallery images (L2-normalized)."""
-        return self.post(
-            "/lab/embed",
-            {
-                "images": [base64.b64encode(b).decode() for b in images],
-                "output_ids": list(output_ids),
-                "feature_model": model,
-            },
-        )
+        """DINO (or CLIP/SigLIP) embeddings of images or gallery images (L2-normalized);
+        `spatial`: also DINO's patch features pooled to a spatial x spatial grid of cells."""
+        body: dict[str, Any] = {
+            "images": [base64.b64encode(b).decode() for b in images],
+            "output_ids": list(output_ids),
+            "feature_model": model,
+        }
+        if spatial:
+            body["spatial"] = spatial
+        return self.post("/lab/embed", body)
 
     def models(self) -> list[dict[str, Any]]:
         """Installed image models (diffusers folders and single-file checkpoints)."""
