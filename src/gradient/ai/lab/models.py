@@ -252,7 +252,8 @@ class ExploreOp(BaseModel):
         default=None,
         ge=0,
         le=30,
-        description="Spatial guidance: CFG inside the region (SD 1.x, SDXL, SD 3.x); None = the render's",
+        description="Spatial guidance: CFG inside the region (models with CFG: SD 1.x, SDXL, "
+        "SD 3.x, FLUX.3 base, true CFG); None = the render's",
     )
     guidance_outside: float | None = Field(
         default=None, ge=0, le=30, description="Spatial guidance: CFG outside the region"

@@ -11,6 +11,8 @@ A *probe* is attached before the pipeline runs, sees every step boundary through
 """
 
 import fnmatch
+import functools
+import inspect
 import logging
 import math
 import re
@@ -54,6 +56,111 @@ def denoiser_of(pipe) -> torch.nn.Module:
         if module is not None:
             return module
     raise ValueError(f"{type(pipe).__name__} has no unet/transformer")
+
+
+def output_tensor(output) -> torch.Tensor | None:
+    """The prediction in a denoiser's output (a tensor, a tuple's first item or `.sample`)."""
+    out = output[0] if isinstance(output, (tuple, list)) else getattr(output, "sample", output)
+    return out if torch.is_tensor(out) else None
+
+
+def with_output(output, new: torch.Tensor):
+    """`output` with its prediction replaced by `new`, in the same container."""
+    if isinstance(output, tuple):
+        return (new, *output[1:])
+    if isinstance(output, list):
+        return [new, *output[1:]]
+    if hasattr(output, "sample"):
+        output.sample = new
+        return output
+    return new
+
+
+def denoiser_call(args: tuple, kwargs: dict[str, Any]) -> tuple[Any, Any]:
+    """The latents and timestep a denoiser call was given, by position or by name (UNets:
+    `sample, timestep`; transformers: `hidden_states=, timestep=`)."""
+    x = kwargs.get("hidden_states", kwargs.get("sample"))
+    if x is None and args:
+        x = args[0]
+    t = kwargs.get("timestep", args[1] if len(args) > 1 else None)
+    return x, t
+
+
+_TWO_CALLS = re.compile(r"(neg_noise_pred|noise_pred_uncond)=self\.(transformer|unet)\(")
+
+
+@functools.cache
+def _calls_twice(cls: type) -> bool:
+    try:
+        source = inspect.getsource(cls.__call__)
+    except (AttributeError, OSError, TypeError):
+        return False
+    return bool(_TWO_CALLS.search(re.sub(r"\s+", "", source)))
+
+
+def _same(a, b) -> bool:
+    if a is b:
+        return True
+    if torch.is_tensor(a) and torch.is_tensor(b):
+        return a.shape == b.shape and torch.equal(a, b.to(a.device, a.dtype))
+    if torch.is_tensor(a) or torch.is_tensor(b):
+        return False
+    return a == b
+
+
+class GuidancePairs:
+    """Finds each step's conditional and unconditional predictions among the denoiser's calls by
+    their inputs, as doubler's `distil.guidance_pairs` does. Batched pipelines (SD 1.x, SDXL,
+    SD 3.x) make both in one call whose halves share latents and timestep, the unconditional
+    half first. Pipelines with a guider (FLUX.3 base) or with CFG as a second pass (FLUX.1 true
+    CFG, FLUX.2 [klein] base, Chroma, Qwen-Image) make two calls in a row on the same latents and
+    timestep, the conditional one first. A batch of different images is never taken for a pair."""
+
+    def __init__(self, pipe, kwargs: dict[str, Any]) -> None:
+        self.pipe = pipe
+        true_cfg = kwargs.get("true_cfg_scale")
+        modular = getattr(pipe, "_modular", None)
+        self.two_calls = (
+            (isinstance(true_cfg, (int, float)) and true_cfg > 1)
+            or getattr(modular, "guider", None) is not None
+            or _calls_twice(type(pipe))
+        )
+        self._last: tuple[Any, Any, torch.Tensor] | None = None
+
+    def batched(self, x, t) -> bool:
+        """This call holds both predictions (the unconditional half first)."""
+        if self.two_calls or not torch.is_tensor(x) or x.shape[0] < 2 or x.shape[0] % 2:
+            return False
+        if not getattr(self.pipe, "do_classifier_free_guidance", True):
+            return False  # a batch of images that happen to share their latents
+        h = x.shape[0] // 2
+        if not torch.equal(x[:h], x[h:]):
+            return False
+        if torch.is_tensor(t) and t.ndim and t.shape[0] == x.shape[0]:
+            return torch.equal(t[:h], t[h:])
+        return True
+
+    def conditional_before(self, x, t, out: torch.Tensor) -> torch.Tensor | None:
+        """The conditional prediction when this call is the unconditional one of a two-call pair
+        (the call before it had the same latents and timestep); else None, and this call is
+        kept as the possible first of a pair."""
+        if not self.two_calls or not torch.is_tensor(x):
+            return None
+        last, self._last = self._last, None
+        if last is not None and _same(last[0], x) and _same(last[1], t):
+            return last[2]
+        self._last = (x, t, out)
+        return None
+
+    def scale(self, default: float = 1.0) -> float:
+        """The CFG scale the pipeline applies now: true CFG's, the guider's, or its own."""
+        guider = getattr(getattr(self.pipe, "_modular", None), "guider", None)
+        if guider is not None and getattr(guider, "guidance_scale", None) is not None:
+            return float(guider.guidance_scale)
+        return float(getattr(self.pipe, "_guidance_scale", default) or default)
+
+    def reset(self) -> None:
+        self._last = None
 
 
 def is_attention_module(module: torch.nn.Module) -> bool:

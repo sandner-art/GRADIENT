@@ -106,6 +106,126 @@ def test_spatial_guidance_equals_the_scale_it_asks_for(tiny_sd):
     assert np.abs(none - render(5.0)).max() <= 2  # outside keeps the render's own
 
 
+def test_spatial_guidance_on_a_guider_pipeline(tiny_flux3_base, tiny_flux3):
+    """FLUX.3 base's guider makes two calls; the unconditional one is rescaled, over packed
+    tokens. The distilled model makes no unconditional prediction: nothing changes."""
+    from gradient.ai.diffusion.loading import get_pipeline
+    from gradient.ai.diffusion.models import Text2ImageRequest
+    from gradient.ai.diffusion.pipelines import generate_images
+    from gradient.ai.lab.probes import Probe
+    from gradient.ai.lab.refocus import SpatialGuidance
+
+    class Final(Probe):
+        tensor_inputs = ("latents",)
+
+        def on_step_end(self, pipe, step, timestep, cb_kwargs):
+            self.latents = cb_kwargs["latents"].detach().float().clone()
+            return cb_kwargs
+
+    def render(model, cfg: float, probe=None) -> torch.Tensor:
+        final = Final()
+        req = Text2ImageRequest(model_id=model, **{**BASE, "guidance_scale": cfg})
+        generate_images(req, probes=[probe, final] if probe else [final])
+        return final.latents  # (1, tokens, channels), row-major over the token grid
+
+    probe = SpatialGuidance(torch.ones(1, 1, 64, 64), inside=20.0, outside=None)
+    spatial = render(tiny_flux3_base, 2.0, probe)
+    assert probe.applied == BASE["num_inference_steps"] and probe.unfit == 0
+    high, low = render(tiny_flux3_base, 20.0), render(tiny_flux3_base, 2.0)
+    assert (high - low).abs().mean() > 0.01
+    # cfg 2 with 20 everywhere is cfg 20 (exactly in float32, see the next test; this tiny model
+    # runs in bf16 on the CPU, where the rescaled call is rounded)
+    assert (spatial - high).abs().mean() < 0.3 * (spatial - low).abs().mean()
+
+    # the left half only: each half follows its own scale (the token order is the image's)
+    pipe, _ = get_pipeline(tiny_flux3_base)
+    side = 64 // (pipe.vae_scale_factor * 2)
+    left = torch.zeros(1, 1, 64, 64)
+    left[..., :32] = 1
+    half = render(tiny_flux3_base, 2.0, SpatialGuidance(left, inside=20.0, outside=None))
+
+    def halves(x):
+        grid = x.reshape(side, side, -1)
+        return grid[:, : side // 2 - 1], grid[:, side // 2 + 1 :]
+
+    (hl, hr), (nl, nr), (fl, fr) = halves(half), halves(high), halves(low)
+    assert (hl - nl).abs().mean() < 0.5 * (hl - fl).abs().mean()  # the left: as cfg 20
+    assert (hr - fr).abs().mean() < 0.5 * (hr - nr).abs().mean()  # the right: as cfg 2
+
+    distilled = SpatialGuidance(torch.ones(1, 1, 64, 64), inside=9.0, outside=None)
+    render(tiny_flux3, 1.0, distilled)
+    assert distilled.applied == 0 and distilled.unfit == 0
+
+
+def test_spatial_guidance_gives_the_scale_asked_for_exactly():
+    """With a stand-in denoiser in float32: the pipeline's own CFG formula, applied to what the
+    probe hands it, gives u + target·(c − u) per position, for one batched call and for two."""
+    from types import SimpleNamespace
+
+    from gradient.ai.lab.refocus import SpatialGuidance
+
+    class Denoiser(torch.nn.Module):
+        def forward(self, hidden_states, timestep, cond=True):
+            return (torch.sin(hidden_states * (3.0 if cond else 1.0)) + timestep,)
+
+    def pipe(two_calls: bool):
+        p = SimpleNamespace(
+            transformer=Denoiser(),
+            _guidance_scale=3.0,
+            do_classifier_free_guidance=True,
+            vae_scale_factor=8,
+        )
+        if two_calls:
+            p._modular = SimpleNamespace(guider=SimpleNamespace(guidance_scale=3.0))
+        return p
+
+    mask = torch.zeros(1, 1, 64, 64)
+    mask[..., :32] = 1  # the left half of a 4 x 4 token grid
+    target = torch.tensor([9.0, 9.0, 1.5, 1.5]).repeat(4).view(1, 16, 1)
+    x, t = torch.randn(1, 16, 8), 0.25
+    den = Denoiser()
+    c0, u0 = den(x, t)[0], den(x, t, cond=False)[0]
+    want = u0 + target * (c0 - u0)
+
+    # a guider: two calls on the same latents, the conditional one first
+    p = pipe(two_calls=True)
+    probe = SpatialGuidance(mask, inside=9.0, outside=1.5)
+    probe.attach(p, None, 1, {"height": 64, "width": 64})
+    c = p.transformer(hidden_states=x, timestep=t)[0]
+    u = p.transformer(hidden_states=x.clone(), timestep=t, cond=False)[0]
+    probe.detach()
+    assert probe.applied == 1 and torch.allclose(u + 3.0 * (c - u), want, atol=1e-5)
+
+    # batched: one call, the unconditional half first (a stand-in that conditions per half)
+    class Batched(torch.nn.Module):
+        def forward(self, hidden_states, timestep):
+            uh, ch = hidden_states.chunk(2)
+            return (torch.cat([den(uh, t, cond=False)[0], den(ch, t)[0]]),)
+
+    p = pipe(two_calls=False)
+    p.transformer = Batched()
+    probe = SpatialGuidance(mask, inside=9.0, outside=1.5)
+    probe.attach(p, None, 1, {"height": 64, "width": 64})
+    u, c = p.transformer(hidden_states=torch.cat([x, x]), timestep=t)[0].chunk(2)
+    probe.detach()
+    assert probe.applied == 1 and torch.allclose(u + 3.0 * (c - u), want, atol=1e-5)
+
+
+def test_branches_say_when_spatial_guidance_does_nothing(client, tiny_flux3):
+    r = client.post(
+        "/api/v1/lab/explore/branches",
+        json={
+            "base_request": {**BASE, "model_id": tiny_flux3, "guidance_scale": 1.0},
+            "mask_base64": _left(64),
+            "step": 2,
+            "guidance_inside": 9,
+            "branches": [{"kind": "seed"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert "Spatial guidance did nothing" in (r.json()["feature_note"] or "")
+
+
 def test_branches_with_spatial_guidance(client, tiny_sd):
     r = client.post(
         "/api/v1/lab/explore/branches",
@@ -121,6 +241,7 @@ def test_branches_with_spatial_guidance(client, tiny_sd):
     assert r.status_code == 200, r.text
     op = r.json()["branches"][0]["op"]
     assert op["guidance_inside"] == 9 and op["guidance_outside"] == 2
+    assert "Spatial guidance" not in (r.json()["feature_note"] or "")
 
 
 # --------------------------------------------------------------------------- depth models

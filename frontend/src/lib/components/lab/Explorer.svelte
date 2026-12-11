@@ -1076,7 +1076,7 @@
 				{#if !compact && !redrawer}
 					<div
 						class="text-xs"
-						title="Stronger guidance inside the region sharpens it and makes it follow the prompt; weaker outside lets the rest relax (SD 1.x, SDXL, SD 3.x)"
+						title="Stronger guidance inside the region sharpens it and makes it follow the prompt; weaker outside lets the rest relax (models with CFG: SD 1.x, SDXL, SD 3.x, FLUX.3 base, Qwen-Image)"
 					>
 						<span class="text-gray-600 dark:text-gray-300"
 							>Guidance in the region / outside (empty: the render's)</span

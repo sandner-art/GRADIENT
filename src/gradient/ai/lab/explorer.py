@@ -123,6 +123,8 @@ class Trajectory:
     pixel_lock: bool = False
     #: the noise level entering step 0 (the schedule's start)
     start_sigma: float | None = None
+    #: what the branch that made this couldn't do (spatial guidance on a model without CFG)
+    note: str | None = None
 
     @property
     def steps(self) -> int:
@@ -802,11 +804,13 @@ def _branch(parent: Trajectory, ops: list[ExploreOp]) -> list[Trajectory]:
             inner=latent_mask(pipe, flat, op.mask_base64, req.width, req.height),
         )
     probes: list = [lock]
+    spatial = None
     if op.guidance_inside is not None or op.guidance_outside is not None:
         from .refocus import SpatialGuidance
 
         region = torch.from_numpy(mask_array(op.mask_base64, req.width, req.height))[None, None]
-        probes.append(SpatialGuidance(region, op.guidance_inside, op.guidance_outside))
+        spatial = SpatialGuidance(region, op.guidance_inside, op.guidance_outside)
+        probes.append(spatial)
     rec = TrajectoryRecorder()
     if by_hand:
         result = _branch_by_hand(pipe, parent, k, ops, req, probes, rec)
@@ -834,6 +838,15 @@ def _branch(parent: Trajectory, ops: list[ExploreOp]) -> list[Trajectory]:
     if not rec.latents or len(rec.latents[0]) != n - k:
         got = len(rec.latents[0]) if rec.latents else 0
         raise RuntimeError(f"The branch ran {got} steps instead of {n - k}")
+    note = None
+    if spatial is not None and not spatial.applied:
+        note = (
+            "Spatial guidance did nothing: GRADIENT can't lay the region over this model's "
+            "predictions"
+            if spatial.unfit
+            else "Spatial guidance did nothing: this model makes no unconditional prediction to "
+            "scale (guidance-distilled, or CFG at 1 or below)"
+        )
     keep = None
     if parent.pixel_lock and op.mask_base64:  # the parent's exact pixels outside the region
         keep = pixel_mask(op.mask_base64, req.width, req.height)[..., None]
@@ -858,6 +871,7 @@ def _branch(parent: Trajectory, ops: list[ExploreOp]) -> list[Trajectory]:
                 lora_weight=op.lora_weight if op.lora_weight is not None else parent.lora_weight,
                 pixel_lock=parent.pixel_lock,
                 start_sigma=parent.start_sigma,
+                note=note,
             )
         )
     return out
@@ -1543,6 +1557,9 @@ def explore_branches(request: ExploreBranchesRequest) -> ExploreBranchesResponse
         sigma=t.sigmas[k - 1] if k > 0 else t.sigmas[0],
         branches=results,
         metric="dino" if fm is not None else "pixels",
-        feature_note="; ".join(filter(None, [note, fm_note])) or None,
+        feature_note="; ".join(
+            filter(None, [note, *dict.fromkeys(b.note for b in trajectories), fm_note])
+        )
+        or None,
         performance_ms=(time.time() - started) * 1000,
     )

@@ -53,7 +53,7 @@ from .models import (
     VarianceRequest,
     VarianceResponse,
 )
-from .probes import Probe, denoiser_of
+from .probes import GuidancePairs, Probe, denoiser_call, denoiser_of, output_tensor
 
 logger = logging.getLogger(__name__)
 
@@ -318,33 +318,43 @@ def variance_map(request: VarianceRequest) -> VarianceResponse:
 
 # --------------------------------------------------------------------------- guidance map
 class GuidanceRecorder(Probe):
-    """Per step: |conditional − unconditional| of the denoiser's output, and σ · w."""
+    """Per step: |conditional − unconditional| of the denoiser's output, and σ · w. The pairs are
+    found by their inputs (`GuidancePairs`): one batched call (SD 1.x, SDXL, SD 3.x) or two calls
+    in a row (a guider, as FLUX.3 base, or true CFG)."""
 
     def __init__(self, req: Text2ImageRequest) -> None:
         self.req = req
-        self.calls: list[torch.Tensor] = []
+        self.diffs: list[torch.Tensor] = []
         self.steps: list[dict[str, Any]] = []
         self.mode = "batched"
         self.handle = None
         self.scale = None
         self.pipe = None
+        self.pairs: GuidancePairs | None = None
 
     def attach(self, pipe, entry, total_steps, kwargs):
         self.pipe = pipe
+        self.pairs = pairs = GuidancePairs(pipe, kwargs)
+        self.mode = "two calls" if pairs.two_calls else "batched"
         true_cfg = kwargs.get("true_cfg_scale")
         if isinstance(true_cfg, (int, float)) and true_cfg > 1:
-            self.mode, self.scale = "two calls", float(true_cfg)
+            self.scale = float(true_cfg)
 
-        def hook(_module, _inputs, output):
-            out = (
-                output[0]
-                if isinstance(output, (tuple, list))
-                else getattr(output, "sample", output)
-            )
-            if torch.is_tensor(out):
-                self.calls.append(out.detach())
+        def hook(_module, args, call_kwargs, output):
+            out = output_tensor(output)
+            if out is None:
+                return
+            x, t = denoiser_call(args, call_kwargs)
+            out = out.detach()
+            if pairs.batched(x, t):
+                u, k = out.float().chunk(2)
+                self.diffs.append(k - u)
+                return
+            cond = pairs.conditional_before(x, t, out)
+            if cond is not None:
+                self.diffs.append(cond.float() - out.float())
 
-        self.handle = denoiser_of(pipe).register_forward_hook(hook)
+        self.handle = denoiser_of(pipe).register_forward_hook(hook, with_kwargs=True)
 
     def _spatial(self, x: torch.Tensor) -> torch.Tensor | None:
         if x.ndim == 3:  # packed (FLUX-style): back to (B, C, H, W)
@@ -357,27 +367,22 @@ class GuidanceRecorder(Probe):
         return x if x.ndim == 4 else None
 
     def on_step_end(self, pipe, step, timestep, cb_kwargs):
-        calls, self.calls = self.calls, []
-        diff = None
-        if self.mode == "batched":
-            pairs = [c for c in calls if c.shape[0] % 2 == 0 and c.shape[0] >= 2]
-            diffs = []
-            for c in pairs:
-                u, k = c.float().chunk(2)
-                d = self._spatial(k - u)
-                if d is not None:
-                    diffs.append(d.abs().mean(1)[0])
-            diff = torch.stack(diffs).mean(0) if diffs else None
-        elif len(calls) >= 2:  # true CFG: the conditional and the negative call
-            d = self._spatial(calls[1].float() - calls[0].float())
-            diff = d.abs().mean(1)[0] if d is not None else None
+        found, self.diffs = self.diffs, []
+        if self.pairs is not None:
+            self.pairs.reset()
+        diffs = []
+        for d in found:
+            d = self._spatial(d)
+            if d is not None:
+                diffs.append(d.abs().mean(1)[0])
+        diff = torch.stack(diffs).mean(0) if diffs else None
         sched = pipe.scheduler
         index = getattr(sched, "step_index", None)
         sigmas = getattr(sched, "sigmas", None)
         sigma = None
         if torch.is_tensor(sigmas) and index is not None and 0 < index <= len(sigmas):
             sigma = float(sigmas[index - 1])
-        w = self.scale if self.scale is not None else float(getattr(pipe, "_guidance_scale", 1.0))
+        w = self.scale if self.scale is not None else self.pairs.scale()
         if diff is not None:
             self.steps.append({"step": step, "diff": diff.cpu(), "sigma": sigma, "w": w})
         return cb_kwargs

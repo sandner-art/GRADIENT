@@ -29,7 +29,7 @@ from .explorer import _box_blur, _within, detail_ratio, laplacian_energy, mask_a
 from .fixer import _image, _mask_png
 from .imaging import to_b64
 from .models import RefocusRequest, RefocusResponse
-from .probes import Probe, denoiser_of
+from .probes import GuidancePairs, Probe, denoiser_call, denoiser_of, output_tensor, with_output
 
 logger = logging.getLogger(__name__)
 
@@ -154,52 +154,97 @@ def refocus(request: RefocusRequest) -> RefocusResponse:
 # --------------------------------------------------------------------------- spatial guidance
 class SpatialGuidance(Probe):
     """CFG that varies over the image: `inside` in the region and `outside` elsewhere
-    (absolute guidance scales; None keeps the pipeline's own). Works where the pipeline
-    batches the unconditional and conditional predictions (SD 1.x, SDXL, SD 3.x): the
-    conditional half is rescaled so the pipeline's own formula gives the spatial result."""
+    (absolute guidance scales; None keeps the pipeline's own). The mask is at image (or latent)
+    resolution, (1, 1, h, w), soft.
+
+    Wherever the pipeline makes an unconditional prediction (`GuidancePairs`), one prediction is
+    rescaled so that the pipeline's own formula, u + w·(c − u), gives u + target·(c − u):
+    batched (SD 1.x, SDXL, SD 3.x), the conditional half; two calls (a guider, as FLUX.3 base, or
+    true CFG), the unconditional call, u' = (u·(1 − target) + c·(target − w)) / (1 − w).
+    Packed latent tokens (FLUX-style) take the mask pooled over each token's patch. `applied`
+    counts the predictions changed; `unfit` those whose layout the mask couldn't be laid on."""
 
     def __init__(self, mask: torch.Tensor, inside: float | None, outside: float | None) -> None:
-        self.mask = mask  # (1, 1, h, w) soft, latent resolution
+        self.mask = mask
         self.inside = inside
         self.outside = outside
         self.handle = None
         self.pipe = None
+        self.pairs: GuidancePairs | None = None
+        self.size: tuple[int, int] | None = None
+        self.true_cfg: float | None = None
         self.applied = 0
+        self.unfit = 0
+
+    def _weights(self, out: torch.Tensor) -> tuple[torch.Tensor, int] | None:
+        """The region's weight laid over the prediction's layout, and how many of its leading
+        positions it covers (packed tokens may be followed by reference-image tokens)."""
+        mask = self.mask.to(out.device, torch.float32)
+        if out.ndim == 4:
+            return F.interpolate(mask, size=out.shape[-2:], mode="bilinear"), out.shape[-1]
+        if out.ndim != 3:
+            return None
+        from gradient.ai.diffusion.flux2_tokens import token_ops
+
+        height, width = self.size or tuple(mask.shape[-2:])
+        factor = int(getattr(token_ops(self.pipe), "vae_scale_factor", 8)) * 2
+        h, w = height // factor, width // factor
+        if h < 1 or w < 1 or out.shape[1] < h * w:
+            return None
+        pooled = F.interpolate(mask, size=(h, w), mode="area")  # 2x2 latent patches, row-major
+        return pooled.reshape(1, h * w, 1), h * w
+
+    def _target(self, m: torch.Tensor, w: float) -> torch.Tensor:
+        inside = self.inside if self.inside is not None else w
+        outside = self.outside if self.outside is not None else w
+        return inside * m + outside * (1 - m)
 
     def attach(self, pipe, entry, total_steps, kwargs):
         self.pipe = pipe
+        self.pairs = pairs = GuidancePairs(pipe, kwargs)
+        height, width = kwargs.get("height"), kwargs.get("width")
+        self.size = (int(height), int(width)) if height and width else None
+        true_cfg = kwargs.get("true_cfg_scale")
+        self.true_cfg = float(true_cfg) if isinstance(true_cfg, (int, float)) else None
 
-        def hook(_module, _inputs, output):
-            out = (
-                output[0]
-                if isinstance(output, (tuple, list))
-                else getattr(output, "sample", output)
-            )
-            if not torch.is_tensor(out) or out.ndim != 4 or out.shape[0] % 2:
+        def hook(_module, args, call_kwargs, output):
+            out = output_tensor(output)
+            if out is None:
                 return None
-            w = float(getattr(self.pipe, "_guidance_scale", 1.0) or 1.0)
-            if w <= 1 or not getattr(self.pipe, "do_classifier_free_guidance", True):
+            x, t = denoiser_call(args, call_kwargs)
+            w = self.true_cfg if self.true_cfg is not None else pairs.scale()
+            if pairs.batched(x, t):
+                cond = None
+            else:
+                cond = pairs.conditional_before(x, t, out)
+                if cond is None:
+                    return None
+            if w <= 1:
                 return None
-            m = F.interpolate(
-                self.mask.to(out.device, torch.float32), size=out.shape[-2:], mode="bilinear"
-            )
-            target = (self.inside if self.inside is not None else w) * m + (
-                self.outside if self.outside is not None else w
-            ) * (1 - m)
-            u, c = out.float().chunk(2)
-            c = u + (target / w) * (c - u)
-            new = torch.cat([u, c]).to(out.dtype)
+            laid = self._weights(out)
+            if laid is None:
+                self.unfit += 1
+                return None
+            m, n = laid
+            target = self._target(m, w)
+            new = out.float().clone()
+            # packed tokens: only the image's own tokens (the first n), not reference tokens
+            part = (slice(None), slice(0, n)) if out.ndim == 3 else (slice(None),)
+            if cond is None:  # batched: rescale the conditional half (a view of `new`)
+                u, c = new.chunk(2)
+                c[part] = u[part] + (target / w) * (c[part] - u[part])
+            else:  # two calls: rescale the unconditional call
+                u, c = new[part], cond.float()[part]
+                new[part] = (u * (1 - target) + c * (target - w)) / (1 - w)
             self.applied += 1
-            if isinstance(output, tuple):
-                return (new, *output[1:])
-            if isinstance(output, list):
-                return [new, *output[1:]]
-            if hasattr(output, "sample"):
-                output.sample = new
-                return output
-            return new
+            return with_output(output, new.to(out.dtype))
 
-        self.handle = denoiser_of(pipe).register_forward_hook(hook)
+        self.handle = denoiser_of(pipe).register_forward_hook(hook, with_kwargs=True)
+
+    def on_step_end(self, pipe, step, timestep, cb_kwargs):
+        if self.pairs is not None:
+            self.pairs.reset()
+        return cb_kwargs
 
     def detach(self):
         if self.handle is not None:

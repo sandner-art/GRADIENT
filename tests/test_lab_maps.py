@@ -7,6 +7,7 @@ import json
 
 import numpy as np
 import pytest
+import torch
 from PIL import Image
 
 from gradient.gallery.metadata import png_texts
@@ -184,3 +185,45 @@ def test_guidance_map(client, tiny_sd):
         json={"base_request": {**BASE, "model_id": tiny_sd, "guidance_scale": 1.0}},
     )
     assert r.status_code >= 400 and "CFG above 1" in r.text
+
+
+def test_guidance_map_pairs_a_guiders_two_calls(client, tiny_flux3_base, tiny_flux3):
+    # FLUX.3 base's guider makes the conditional and the unconditional prediction as two calls
+    # on the same latents and timestep; they are paired by their inputs
+    out = _post(client, "guidance-map", {"base_request": {**BASE, "model_id": tiny_flux3_base}})
+    assert out["method"] == "two calls" and len(out["push"]) == 6
+    assert all(d > 0 for d in out["disagreement"])
+    assert _img(out["map_base64"]).shape == (64, 64, 3)
+    # the distilled model makes one prediction per step: nothing to map
+    r = client.post(
+        "/api/v1/lab/guidance-map",
+        json={"base_request": {**BASE, "model_id": tiny_flux3}},
+    )
+    assert r.status_code >= 400 and "no unconditional prediction" in r.text
+
+
+def test_guidance_pairs_never_take_a_batch_of_images_for_a_pair(tiny_sd):
+    from gradient.ai.lab.probes import GuidancePairs
+
+    class Pipe:
+        do_classifier_free_guidance = False
+
+    pairs = GuidancePairs(Pipe(), {})
+    same = torch.ones(2, 4, 8, 8)
+    assert not pairs.two_calls and not pairs.batched(same, 10)  # two images, no CFG
+    Pipe.do_classifier_free_guidance = True
+    assert pairs.batched(same, 10) and not pairs.batched(torch.randn(2, 4, 8, 8), 10)
+    assert not pairs.batched(same, torch.tensor([10, 20]))  # different timesteps
+
+    class Guided:
+        class _modular:
+            class guider:
+                guidance_scale = 4.0
+
+    two = GuidancePairs(Guided(), {})
+    x, out = torch.randn(1, 16, 8), torch.randn(1, 16, 8)
+    assert two.two_calls and two.scale() == 4.0
+    assert two.conditional_before(x, 5, out) is None  # the first of a pair
+    assert two.conditional_before(x.clone(), 5, torch.zeros(1)) is out  # its second
+    assert two.conditional_before(x, 4, out) is None  # a new step: a possible first again
+    assert two.conditional_before(torch.randn(1, 16, 8), 4, out) is None
